@@ -1,0 +1,12 @@
+# Everything that can destroy a file goes through src/ownership.rs, which holds the rule for it.
+disallowed-methods = [
+    { path = "std::fs::copy", reason = "can overwrite; create new files through Workspace" },
+    { path = "std::fs::remove_dir", reason = "only src/ownership.rs deletes" },
+    { path = "std::fs::remove_dir_all", reason = "never: it deletes files nobody checked" },
+    { path = "std::fs::remove_file", reason = "only src/ownership.rs deletes" },
+    { path = "std::fs::rename", reason = "can overwrite; only src/ownership.rs renames" },
+    { path = "std::fs::write", reason = "can overwrite; create new files through Workspace" },
+    { path = "std::fs::File::create", reason = "truncates; use File::create_new" },
+    { path = "std::fs::File::set_len", reason = "truncates" },
+    { path = "std::fs::OpenOptions::truncate", reason = "use create_new, or pass false in ownership.rs" },
+]
