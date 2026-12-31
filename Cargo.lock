@@ -548,6 +548,10 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "lyracord-api"
 version = "0.1.0"
+dependencies = [
+ "semver",
+ "thiserror",
+]
 
 [[package]]
 name = "lyracord-cli"
@@ -560,6 +564,14 @@ dependencies = [
 [[package]]
 name = "lyracord-core"
 version = "0.1.0"
+dependencies = [
+ "lyracord-api",
+ "semver",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "lyracord-hook"
