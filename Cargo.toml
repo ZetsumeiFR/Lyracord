@@ -13,7 +13,7 @@ brotli-decompressor = "6.4"
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 httpdate = "1.0"
-iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "encoder", "instr_info"] }
 icu_properties = "2.4.0"
 idna = "1.1.0"
 jiff = "1.1.1"

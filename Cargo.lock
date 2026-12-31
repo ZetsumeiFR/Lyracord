@@ -1155,6 +1155,13 @@ dependencies = [
 [[package]]
 name = "lyracord-hook"
 version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "libc",
+ "object 0.41.1",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "lyracord-host"
@@ -1168,7 +1175,7 @@ dependencies = [
  "libc",
  "mach2",
  "memchr",
- "object",
+ "object 0.40.0",
  "proptest",
  "tempfile",
  "thiserror",
@@ -1283,6 +1290,15 @@ dependencies = [
  "crc32fast",
  "hashbrown 0.17.2",
  "indexmap",
+ "memchr",
+]
+
+[[package]]
+name = "object"
+version = "0.41.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "61d294bc254b94d6535104c15fed6c315463ff2fd097f2c8ee4786c70431001b"
+dependencies = [
  "memchr",
 ]
 
@@ -2038,7 +2054,7 @@ dependencies = [
  "log",
  "mach2",
  "memfd",
- "object",
+ "object 0.40.0",
  "once_cell",
  "postcard",
  "pulley-interpreter",
@@ -2077,7 +2093,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "indexmap",
  "log",
- "object",
+ "object 0.40.0",
  "postcard",
  "rustc-demangle",
  "semver",
@@ -2138,7 +2154,7 @@ dependencies = [
  "gimli",
  "itertools",
  "log",
- "object",
+ "object 0.40.0",
  "pulley-interpreter",
  "smallvec",
  "target-lexicon",
@@ -2192,7 +2208,7 @@ checksum = "4d0aed5646fb88b746ab19ec2e5e53e34ca182c915c18cc8237757968d6af23f"
 dependencies = [
  "cranelift-codegen",
  "log",
- "object",
+ "object 0.40.0",
  "wasmtime-environ",
 ]
 
