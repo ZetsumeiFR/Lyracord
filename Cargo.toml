@@ -13,6 +13,11 @@ brotli-decompressor = "6.4"
 cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 httpdate = "1.0"
+icu_properties = "2.4.0"
+idna = "1.1.0"
+jiff = "1.1.1"
+lyracord-api = { path = "crates/lyracord-api" }
+proptest = "1.12.0"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
