@@ -49,12 +49,17 @@ pub enum Origin {
     /// setting or its storage. From then on, also after it is turned off and on, the host gets
     /// a fixed text instead, and a fault shows only what the plugin was doing.
     ThirdParty,
+    /// Sandboxed plugin; consent must identify the component's exact bytes.
+    Component([u8; 32]),
 }
 
 /// What the engine passes on for its plugins. It has checked the permission by then; limits
 /// are up to the implementation.
 ///
-/// Calls come from inside a plugin's call, on that thread. They may use the engine. A
+/// Calls run on the plugin's thread. Services must return promptly and must not perform
+/// I/O or wait for an I/O worker. Guest deadlines cannot interrupt a blocked host function.
+/// Buffer writes and logs in bounded memory and report persistence errors separately.
+/// Implementations may use the engine. A
 /// panic here counts as one of the plugin.
 pub trait Services: Send + Sync {
     /// The message is free of private data as far as [`Origin`] promises.
@@ -142,12 +147,21 @@ impl Shared {
 }
 
 impl World {
+    /// Also used by permission-free imports: an old component must not keep reading its
+    /// settings after consent moved to another file while a call was in flight.
+    pub(super) fn consented(&self, slot: &Slot) -> bool {
+        match slot.origin {
+            Origin::Component(hash) => self.settings.wasm_sha256(&slot.manifest.id) == Some(hash),
+            Origin::BuiltIn | Origin::ThirdParty => true,
+        }
+    }
     /// Whether the plugin may use the permission at this moment.
     pub(super) fn allows(&self, slot: &Slot, permission: Permission) -> bool {
         slot.manifest.permissions.contains(&permission)
+            && self.consented(slot)
             && match slot.origin {
                 Origin::BuiltIn => true,
-                Origin::ThirdParty => self
+                Origin::ThirdParty | Origin::Component(_) => self
                     .settings
                     .granted(&slot.manifest.id)
                     .contains(&permission),
@@ -170,6 +184,9 @@ impl World {
     pub(super) fn wish(&self, slot: &Slot) -> Wish {
         if !self.settings.is_wanted(&slot.manifest.id) {
             return Wish::Off;
+        }
+        if !self.consented(slot) {
+            return Wish::Blocked("this plugin file needs consent".into());
         }
         let sites: Vec<&str> = slot
             .manifest

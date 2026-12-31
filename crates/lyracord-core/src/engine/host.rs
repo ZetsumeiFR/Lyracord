@@ -28,10 +28,16 @@ impl Host for PluginHost<'_> {
     fn setting(&self, key: &SettingKey) -> Result<SettingValue, HostError> {
         self.slot.expect_private_data();
         let world = lock(&self.shared.world);
+        if !world.consented(self.slot) {
+            return Err(HostError::Unavailable("component consent withdrawn".into()));
+        }
         Ok(world.settings.value(&self.slot.manifest, key)?)
     }
 
     fn log(&self, level: LogLevel, message: &str) {
+        if !lock(&self.shared.world).consented(self.slot) {
+            return;
+        }
         let message = if self.slot.may_speak(self.shared) {
             message
         } else {
@@ -56,6 +62,7 @@ impl Host for PluginHost<'_> {
 
     fn storage_set(&self, key: &str, value: &[u8]) -> Result<(), HostError> {
         self.check(Permission::Storage)?;
+        self.slot.expect_private_data();
         self.shared
             .services
             .storage_set(&self.slot.manifest.id, key, value)
@@ -63,6 +70,7 @@ impl Host for PluginHost<'_> {
 
     fn storage_remove(&self, key: &str) -> Result<(), HostError> {
         self.check(Permission::Storage)?;
+        self.slot.expect_private_data();
         self.shared
             .services
             .storage_remove(&self.slot.manifest.id, key)

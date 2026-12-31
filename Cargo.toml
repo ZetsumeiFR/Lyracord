@@ -14,11 +14,15 @@ cargo_metadata = "0.23"
 clap = { version = "4.6", features = ["derive"] }
 httpdate = "1.0"
 iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder", "instr_info"] }
+icu_properties = "2.4.0"
+idna = "1.1.0"
+jiff = "1.1.1"
 libc = "0.2"
+lyracord-api = { path = "crates/lyracord-api" }
 mach2 = "0.6"
 memchr = "2.8"
 object = { version = "0.40", default-features = false, features = ["read_core", "elf", "macho", "unaligned"] }
-proptest = { version = "1.12", default-features = false, features = ["std"] }
+proptest = "1.12.0"
 semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -26,8 +30,14 @@ sha2 = "0.11"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 thiserror = "2"
+rustix = { version = "1", features = ["fs"] }
+scoped-tls-hkt = "0.1.5"
+toml = "1"
 ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 url = { version = "2.5", features = ["serde"] }
+wasmparser = "0.264"
+wasmtime = { version = "=52.0.1", default-features = false, features = ["component-model", "pulley", "runtime", "std"] }
+wat = "1"
 
 [workspace.lints.rust]
 # hook, host, loader and image opt out with `#![allow(unsafe_code)]`.

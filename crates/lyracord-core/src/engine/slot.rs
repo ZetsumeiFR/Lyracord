@@ -10,7 +10,7 @@ use lyracord_api::{Host, Manifest, Plugin, PluginError};
 
 use super::event::Event;
 use super::host::PluginHost;
-use super::lifecycle::{Lifecycle, PluginState, Registration, Step};
+use super::lifecycle::{Lifecycle, PluginState, Registration, Step, Wish};
 use super::shared::{Origin, Shared, lock};
 #[cfg(test)]
 use super::tests::deadline::{Point, reach};
@@ -88,6 +88,12 @@ impl Slot {
         lock(&self.inner).lifecycle.state().clone()
     }
 
+    pub(super) fn start_generation(&self, shared: &Shared) -> Option<u64> {
+        let inner = lock(&self.inner);
+        let generation = inner.lifecycle.start_generation()?;
+        (lock(&shared.world).wish(self) == Wish::On).then_some(generation)
+    }
+
     /// Takes over what the world asks now. Calls nothing; [`settle`](Self::settle) does.
     pub(super) fn refresh(&self, shared: &Shared, settings_changed: bool) {
         let mut inner = lock(&self.inner);
@@ -113,7 +119,7 @@ impl Slot {
         let mut inner = lock(&self.inner);
         while let Some(step) = inner.lifecycle.next() {
             drop(inner);
-            let result = match step {
+            let mut result = match step {
                 Step::Enable => self.call(shared, "starting", |host| plugin.enable(host)),
                 Step::Disable => self.call(shared, "stopping", |host| plugin.disable(host)),
                 Step::SettingsChanged => self.call(shared, "reading its new settings", |host| {
@@ -121,6 +127,14 @@ impl Slot {
                 }),
             };
             inner = lock(&self.inner);
+            if step == Step::Enable && matches!(self.origin, Origin::Component(_)) {
+                inner.lifecycle.set_wish(lock(&shared.world).wish(self));
+                if inner.lifecycle.state() == &PluginState::Disabling {
+                    // This attempt lost admission while it was outside the
+                    // lock. Its old error cannot fault the replacement wish.
+                    result = Ok(());
+                }
+            }
             inner.lifecycle.conclude(Some(step), result);
         }
         inner.plugin = Some(plugin);
@@ -209,7 +223,9 @@ impl Slot {
         shared.reveals_private_text
             || match self.origin {
                 Origin::BuiltIn => true,
-                Origin::ThirdParty => !self.saw_private_data.load(Ordering::Relaxed),
+                Origin::ThirdParty | Origin::Component(_) => {
+                    !self.saw_private_data.load(Ordering::Relaxed)
+                }
             }
     }
 

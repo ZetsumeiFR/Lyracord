@@ -1,0 +1,26 @@
+[workspace]
+
+[package]
+name = "lyracord-wasm-compiler"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[profile.release]
+strip = "symbols"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "component-model", "pulley", "runtime", "std"] }
+wasmparser = "=0.264.0"
+rustix = { version = "1", features = ["process"] }
+thiserror = "2"
+
+[target.'cfg(target_os="macos")'.dependencies]
+libc = "0.2"
+
+[build-dependencies]
+sha2 = "0.10"

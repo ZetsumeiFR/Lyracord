@@ -1,0 +1,155 @@
+mod guests;
+use lyracord_api::{ChannelId, MessageKind, Typing, UploadName};
+use lyracord_core::engine::{Outcome, PluginState};
+use std::time::Instant;
+
+#[test]
+fn delivers_messages_edits_upload_and_typing() {
+    eprintln!("TRACE_BEGIN_PULLEY");
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    guests::write(
+        &dir,
+        "first",
+        ("@ENABLE@", "i32.const 64 i32.const 6 call $log"),
+    );
+    let (engine, _) = guests::start(tmp.path(), guests::load(&guests::sandbox(), &dir));
+    assert_eq!(engine.plugins()[0].state, PluginState::Enabled);
+    for kind in [MessageKind::New, MessageKind::Edit] {
+        let mut event = guests::event();
+        event.kind = kind;
+        let mut expected = event.clone();
+        expected.text = "edited".into();
+        assert_eq!(engine.deliver(event), Outcome::Continue(expected));
+    }
+    assert_eq!(
+        engine.deliver(UploadName {
+            name: "fixture".into()
+        }),
+        Outcome::Blocked
+    );
+    assert_eq!(
+        engine.deliver(Typing {
+            channel: ChannelId(1)
+        }),
+        Outcome::Blocked
+    );
+    eprintln!("TRACE_END_PULLEY");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compiling_instantiating_and_executing_never_map_executable_pages() {
+    let tmp = tempfile::tempdir().unwrap();
+    let trace = tmp.path().join("trace");
+    if std::process::Command::new("strace")
+        .arg("-V")
+        .output()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    {
+        use std::io::Write;
+        writeln!(
+            std::io::stderr().lock(),
+            "SKIPPED executable-map syscall trace: strace not installed"
+        )
+        .unwrap();
+        return;
+    }
+    let status = std::process::Command::new("strace")
+        .args([
+            "-f",
+            "-qq",
+            "-e",
+            "trace=execve,mmap,mprotect,pkey_mprotect,write,writev",
+            "-o",
+        ])
+        .arg(&trace)
+        .arg(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "delivers_messages_edits_upload_and_typing",
+            "--nocapture",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let trace = std::fs::read_to_string(trace).unwrap();
+    let (_, trace) = trace.split_once("TRACE_BEGIN_PULLEY").unwrap();
+    let (active, _) = trace.split_once("TRACE_END_PULLEY").unwrap();
+    let mut helpers = std::collections::BTreeSet::new();
+    let mut pending = std::collections::BTreeSet::new();
+    let mut client_mmap = false;
+    for line in active.lines() {
+        let Some(pid) = line
+            .split_whitespace()
+            .next()
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if line.contains("execve(\"/proc/self/fd/") {
+            pending.insert(pid);
+        }
+        if pending.contains(&pid)
+            && (line.contains("execve(") || line.contains("execve resumed>"))
+            && line.trim_end().ends_with("= 0")
+        {
+            pending.remove(&pid);
+            helpers.insert(pid);
+        }
+        if !helpers.contains(&pid) {
+            client_mmap |= line.contains("mmap(");
+            assert!(
+                !line.contains("PROT_EXEC"),
+                "unexpected executable mapping in client: {line}"
+            );
+        }
+    }
+    assert!(
+        !helpers.is_empty(),
+        "trace did not observe a successful compiler exec"
+    );
+    assert!(client_mmap, "trace missing client memory activity");
+}
+
+#[test]
+fn a_hung_plugin_preserves_the_previous_edit_and_restarts_fresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("plugins");
+    guests::write(&dir, "first", ("@ENABLE@", ""));
+    guests::write(
+        &dir,
+        "second",
+        (
+            "@MESSAGE@",
+            "(loop $forever i32.const 64 i32.const 6 call $log br $forever)",
+        ),
+    );
+    let (engine, store) = guests::start(tmp.path(), guests::load(&guests::sandbox(), &dir));
+    let start = Instant::now();
+    let mut expected = guests::event();
+    expected.text = "edited".into();
+    assert_eq!(engine.deliver(guests::event()), Outcome::Continue(expected));
+    let elapsed = start.elapsed();
+    assert!(elapsed.as_millis() < 100, "{elapsed:?}");
+    let info = engine.plugins();
+    assert!(matches!(info[1].state, PluginState::Faulted { .. }));
+    for wanted in [false, true] {
+        engine
+            .update_settings(|| {
+                store
+                    .update(|e| {
+                        e.set_wanted(&info[1].manifest.id, wanted);
+                        Ok(())
+                    })
+                    .map(|l| l.settings)
+            })
+            .unwrap();
+    }
+    assert_eq!(engine.plugins()[1].state, PluginState::Enabled);
+    println!("previous edit retained, loop faulted in {elapsed:?}, fresh enable succeeded");
+}
