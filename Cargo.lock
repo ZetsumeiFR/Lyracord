@@ -869,6 +869,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "iced-x86"
+version = "1.23.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "54b389cfaf8a09a1bade7afc0e6d4dbdc21bbfe81302fe812457ad16db1de8f0"
+dependencies = [
+ "lazy_static",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1074,6 +1083,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lazy_static"
+version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
 name = "leb128fmt"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1148,6 +1163,16 @@ version = "0.1.0"
 [[package]]
 name = "lyracord-image"
 version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "libc",
+ "mach2",
+ "memchr",
+ "object",
+ "proptest",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "lyracord-loader"
