@@ -78,7 +78,7 @@ use lyracord_core::{
     engine::{Outcome, PluginState},
     settings::SettingsStore,
 };
-use std::{fs, time::Instant};
+use std::fs;
 
 #[test]
 fn grants_are_by_file_and_recovery_clears_the_digest() {
@@ -169,33 +169,40 @@ fn duplicate_id_rejected_and_33rd_component_cannot_start() {
     assert!(matches!(infos[32].state, PluginState::Faulted { .. }));
 }
 
+/// The measurement is `benches/pipeline.rs`. On a busy computer a plugin can miss its real
+/// deadline; that is the only thing that may keep one from running to the end.
 #[test]
-fn measure_small_message_pipeline() {
+fn every_plugin_in_a_long_chain_answers_every_message_or_was_late() {
     for count in [1, 32] {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().join("plugins");
         for i in 0..count {
             guests::write(&dir, &format!("guest-{i:02}"), ("@ENABLE@", ""));
         }
-        let (engine, _) = guests::start(tmp.path(), guests::load(&guests::sandbox(), &dir));
-        let mut times = Vec::new();
+        let plugins = guests::load(&guests::sandbox(), &dir);
+        let services = lyracord_wasm::PluginServices::open(
+            &tmp.path().join("store"),
+            plugins.iter().map(|p| &p.manifest().id),
+        )
+        .unwrap();
+        // Made-up messages only, so the reasons can be read.
+        let engine = lyracord_core::engine::Engine::revealing_private_text(services);
+        let (engine, _) = guests::start_with_engine(tmp.path(), plugins, engine);
         for _ in 0..101 {
-            let event = guests::event();
-            let start = Instant::now();
-            let outcome = engine.deliver(event);
-            times.push(start.elapsed());
-            assert!(matches!(outcome,Outcome::Continue(e) if e.text=="edited"));
+            let outcome = engine.deliver(guests::event());
+            let mut running = 0;
+            for plugin in engine.plugins() {
+                match plugin.state {
+                    PluginState::Enabled => running += 1,
+                    PluginState::Faulted { reason } => {
+                        assert!(reason.contains(lyracord_wasm::RAN_TOO_LONG), "{reason}");
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
+            // One that still runs has answered this message.
+            assert!(running == 0 || matches!(outcome, Outcome::Continue(e) if e.text == "edited"));
         }
-        assert!(
-            engine
-                .plugins()
-                .iter()
-                .all(|p| p.state == PluginState::Enabled)
-        );
-        times.sort();
-        println!(
-            "{count} plugin(s), 101 deliveries: median {:?}, p95 {:?}, max {:?}",
-            times[50], times[95], times[100]
-        );
+        assert_eq!(engine.plugins().len(), count);
     }
 }

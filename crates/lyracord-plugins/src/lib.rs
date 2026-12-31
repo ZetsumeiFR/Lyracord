@@ -4,6 +4,7 @@
 
 mod anonymise_file_names;
 mod clear_urls;
+mod id;
 mod markdown;
 mod no_track;
 mod send_timestamps;
@@ -13,6 +14,7 @@ use std::collections::BTreeSet;
 
 pub use anonymise_file_names::AnonymiseFileNames;
 pub use clear_urls::ClearUrls;
+pub use id::is_built_in;
 pub use jiff;
 pub use no_track::NoTrack;
 pub use send_timestamps::SendTimestamps;
@@ -23,6 +25,8 @@ use lyracord_api::{
     SettingsSchema, SiteId,
 };
 
+use id::BuiltIn;
+
 /// The current time in the user's time zone, such as `Box::new(jiff::ZonedDateTime::now)`.
 pub type Clock = Box<dyn Fn() -> jiff::ZonedDateTime + Send>;
 
@@ -31,7 +35,7 @@ pub type Random = Box<dyn FnMut() -> u64 + Send>;
 
 #[expect(clippy::expect_used, reason = "the texts are constants of this crate")]
 fn manifest(
-    id: &str,
+    id: BuiltIn,
     name: &str,
     description: &str,
     site: SiteId,
@@ -39,7 +43,7 @@ fn manifest(
     settings: Vec<SettingSpec>,
 ) -> Manifest {
     Manifest {
-        id: id.parse().expect("a built-in plugin id is valid"),
+        id: id.as_str().parse().expect("a built-in plugin id is valid"),
         name: name.to_owned(),
         description: description.to_owned(),
         version: env!("CARGO_PKG_VERSION")

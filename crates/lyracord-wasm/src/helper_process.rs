@@ -37,18 +37,14 @@ fn status(s: ExitStatus) -> Result<(), SandboxError> {
     if s.success() {
         return Ok(());
     }
-    if s.code() == Some(wire::RESOURCES)
-        || matches!(
-            s.signal(),
-            Some(libc::SIGKILL | libc::SIGXCPU | libc::SIGABRT)
-        )
-    {
-        Err(SandboxError::PreparationLimit)
-    } else if s.code() == Some(wire::INVALID) {
-        Err(SandboxError::Component)
-    } else {
-        Err(SandboxError::CompilerUnavailable)
-    }
+    // Only these are certainly the file's own fault. A kill can come from anywhere, and an
+    // abort follows from any failed allocation.
+    Err(match (s.code(), s.signal()) {
+        (Some(wire::RESOURCES), _) | (_, Some(libc::SIGXCPU)) => SandboxError::PreparationLimit,
+        (Some(wire::INVALID), _) => SandboxError::Component,
+        (_, Some(_)) => SandboxError::PreparationInterrupted,
+        _ => SandboxError::CompilerUnavailable,
+    })
 }
 fn frame(buf: &[u8]) -> Result<Option<usize>, SandboxError> {
     let head = wire::BUILD.as_bytes();
@@ -128,7 +124,7 @@ fn exchange(
     let mut eof = false;
     loop {
         if Instant::now() >= end {
-            return Err(SandboxError::PreparationLimit);
+            return Err(SandboxError::PreparationInterrupted);
         }
         if !guard.reaped {
             if let Some(s) = guard
@@ -140,6 +136,8 @@ fn exchange(
                 status(s)?;
             } else {
                 match platform::over_memory(guard.child.id()) {
+                    // Only on macOS, where the measured footprint is the helper's own.
+                    // Not yet run on a Mac.
                     Ok(true) => return Err(SandboxError::PreparationLimit),
                     Ok(false) => {}
                     Err(_) => {
@@ -198,7 +196,7 @@ fn exchange(
                     {
                         response
                             .try_reserve_exact(size)
-                            .map_err(|_| SandboxError::PreparationLimit)?;
+                            .map_err(|_| SandboxError::PreparationInterrupted)?;
                     }
                     progress = true;
                 }
@@ -245,10 +243,15 @@ fn exchange(
 }
 
 #[cfg(test)]
-pub(crate) fn test_exchange(script: &str, wall: Duration) -> Result<(), SandboxError> {
+pub(crate) fn stand_in(script: &str, wall: Duration) -> Result<Vec<u8>, SandboxError> {
     let mut cmd = Command::new("/bin/sh");
     cmd.args(["-c", script, "stand-in", wire::BUILD.trim_end()]);
-    let artifact = exchange(cmd.into(), b"", wall, |_| {})?;
+    exchange(cmd.into(), b"", wall, |_| {})
+}
+
+#[cfg(test)]
+pub(crate) fn test_exchange(script: &str, wall: Duration) -> Result<(), SandboxError> {
+    let artifact = stand_in(script, wall)?;
     if Engine::detect_precompiled(&artifact) != Some(Precompiled::Component) {
         return Err(SandboxError::HelperProtocol);
     }

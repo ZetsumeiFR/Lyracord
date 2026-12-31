@@ -14,6 +14,7 @@ pub fn stamp(root: &Path) -> io::Result<String> {
         "companion/build.rs",
         "companion/src/main.rs",
         "companion/src/darwin.rs",
+        "companion/src/memory.rs",
         "src/admission.rs",
         "src/admission/types.rs",
         "src/error.rs",
@@ -29,7 +30,12 @@ pub fn stamp(root: &Path) -> io::Result<String> {
         println!("cargo:rustc-link-lib=dylib=proc");
     }
     stamp.update(target.as_bytes());
-    let id = format!("{:x}", stamp.finalize());
+    // The companion's compiler brings an older sha2, whose digests format differently.
+    let id: String = stamp
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     println!("cargo:rustc-check-cfg=cfg(lyracord_companion)");
     println!("cargo:rustc-env=LYRACORD_COMPILER_BUILD={id}");
     Ok(id)

@@ -9,7 +9,7 @@ impl NoTrack {
     #[must_use]
     pub fn new() -> Self {
         Self(crate::manifest(
-            "no-track",
+            crate::id::BuiltIn::NoTrack,
             "NoTrack",
             "Blocks Discord's usage and crash reports. It does not block other traffic, and \
              Discord's servers still see what you do there, your messages and your IP address.",

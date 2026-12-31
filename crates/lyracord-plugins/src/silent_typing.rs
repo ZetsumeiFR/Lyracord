@@ -28,7 +28,7 @@ impl SilentTyping {
             },
         );
         let manifest = crate::manifest(
-            "silent-typing",
+            crate::id::BuiltIn::SilentTyping,
             NAME,
             "Hides from others that you are typing.",
             SiteId::Typing,

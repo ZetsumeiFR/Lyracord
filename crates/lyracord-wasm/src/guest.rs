@@ -18,8 +18,11 @@ macro_rules! checkpoint {
     (@sample) => {None};
     (@sample $store:expr) => {Some(($store.get_fuel().unwrap(),$store.data().deadline))};
 }
+mod fault;
 mod live;
 mod start;
+pub use fault::RAN_TOO_LONG;
+use fault::{TextLimit, describe};
 use live::{Live, arm};
 
 mod abi {
@@ -41,10 +44,6 @@ struct Approved {
     engine: WeakEngine,
     pre: Option<abi::PluginPre<State>>,
     live: Option<Live>,
-}
-
-fn failed() -> PluginError {
-    PluginError("component trapped or exceeded a limit".into())
 }
 
 impl ComponentPlugin {
@@ -78,7 +77,8 @@ impl ComponentPlugin {
             return Err(SandboxError::Interface);
         }
         let mut linker = Linker::new(&sandbox.0.engine);
-        imports::link(&mut linker).map_err(|_| SandboxError::Interface)?;
+        // Lyracord's own side, so not the fault of the file.
+        imports::link(&mut linker).map_err(|_| SandboxError::Interpreter)?;
         linker
             .instantiate_pre(&component)
             .and_then(abi::PluginPre::new)
@@ -138,15 +138,21 @@ impl Approved {
         host: &dyn Host,
         f: impl FnOnce(&mut Live) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
-        let live = self.live.as_mut().ok_or_else(failed)?;
-        let result = imports::with(host, || f(live));
-        if let Ok(value) = result
-            && Instant::now() < live.store.data().deadline
-        {
-            return Ok(value);
+        let live = self
+            .live
+            .as_mut()
+            .ok_or_else(|| PluginError("is not running".into()))?;
+        let result = imports::with(host, || f(live)).and_then(|value| {
+            if Instant::now() < live.store.data().deadline {
+                Ok(value)
+            } else {
+                Err(wasmtime::Trap::Interrupt.into())
+            }
+        });
+        if result.is_err() {
+            self.discard();
         }
-        self.discard();
-        Err(failed())
+        result.map_err(|error| describe(&error))
     }
 }
 
@@ -160,7 +166,7 @@ fn verdict(answer: Result<Option<String>, ()>) -> wasmtime::Result<Verdict<Strin
         Ok(None) => Ok(Verdict::Pass),
         Err(()) => Ok(Verdict::Block),
         Ok(Some(s)) if s.len() <= TRANSFER => Ok(Verdict::Replace(s)),
-        Ok(Some(_)) => Err(wasmtime::Error::msg("text limit")),
+        Ok(Some(_)) => Err(TextLimit.into()),
     }
 }
 
@@ -190,7 +196,7 @@ impl Plugin for Approved {
     ) -> Result<Verdict<String>, PluginError> {
         self.invoke(host, |l| {
             if e.text.len() > TRANSFER {
-                return Err(wasmtime::Error::msg("text limit"));
+                return Err(TextLimit.into());
             }
             verdict(l.api.call_message_send(
                 &mut l.store,
@@ -207,7 +213,7 @@ impl Plugin for Approved {
     ) -> Result<Verdict<String>, PluginError> {
         self.invoke(host, |l| {
             if e.name.len() > TRANSFER {
-                return Err(wasmtime::Error::msg("text limit"));
+                return Err(TextLimit.into());
             }
             verdict(l.api.call_upload_name(&mut l.store, &e.name)?)
         })

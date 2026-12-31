@@ -7,7 +7,7 @@ fn main() {
                 limits
                     .lines()
                     .any(|l| l.split_whitespace().collect::<Vec<_>>()
-                        == ["Max", "cpu", "time", "10", "10", "seconds"])
+                        == ["Max", "cpu", "time", "10", "11", "seconds"])
             );
             // Ask for address space only: even if containment regresses this
             // test does not populate 600 MiB of physical memory.

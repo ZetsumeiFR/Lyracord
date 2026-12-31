@@ -17,11 +17,16 @@ pub(super) fn configure(cmd: &mut Command) {
     unsafe {
         cmd.pre_exec(move || {
             use rustix::process::{Resource, Rlimit, setrlimit};
+            // A signal that the client ignores would stay ignored, and an overrun would end
+            // by the hard limit's SIGKILL.
+            if libc::signal(libc::SIGXCPU, libc::SIG_DFL) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
             setrlimit(
                 Resource::Cpu,
                 Rlimit {
                     current: Some(wire::CPU),
-                    maximum: Some(wire::CPU),
+                    maximum: Some(wire::CPU_HARD),
                 },
             )?;
             setrlimit(

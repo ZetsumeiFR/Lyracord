@@ -82,7 +82,7 @@ impl ClearUrls {
     #[must_use]
     pub fn new() -> Self {
         Self(crate::manifest(
-            "clear-urls",
+            crate::id::BuiltIn::ClearUrls,
             "ClearURLs",
             "Removes tracking parameters from links you send or edit.",
             SiteId::MessageSend,

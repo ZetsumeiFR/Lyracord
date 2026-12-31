@@ -16,17 +16,21 @@ serde_json.workspace = true
 rustix = { workspace = true, features = ["process","event"] }
 scoped-tls-hkt.workspace = true
 serde.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 toml.workspace = true
 
 [build-dependencies]
-sha2 = "0.10"
+sha2.workspace = true
 
 [dev-dependencies]
 wat.workspace = true
 
 [lints]
 workspace = true
+
+[[bench]]
+name = "pipeline"
+harness = false
 
 [[bench]]
 name = "usefulness"

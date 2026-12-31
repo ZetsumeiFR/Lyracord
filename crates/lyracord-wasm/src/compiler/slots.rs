@@ -14,6 +14,11 @@ struct State {
     in_use: usize,
 }
 pub(crate) struct Lease(Arc<Slots>);
+/// The two slots of this process, whatever number of sandboxes it opens.
+pub(crate) fn shared() -> Arc<Slots> {
+    static SLOTS: std::sync::OnceLock<Arc<Slots>> = std::sync::OnceLock::new();
+    SLOTS.get_or_init(Default::default).clone()
+}
 impl Slots {
     pub(crate) fn acquire(self: &Arc<Self>, on_wait: impl FnOnce()) -> Lease {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);

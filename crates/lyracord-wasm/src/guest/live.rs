@@ -1,6 +1,8 @@
-use super::{Sandbox, State, TRANSFER, abi};
+use super::{Sandbox, State, abi};
 use std::time::{Duration, Instant};
 use wasmtime::{Store, StoreLimitsBuilder};
+
+const MEMORY: usize = 16 << 20;
 
 pub(super) struct Live {
     pub store: Store<State>,
@@ -27,7 +29,7 @@ impl Live {
         attempt: &lyracord_core::engine::ComponentStart,
     ) -> wasmtime::Result<Option<Self>> {
         let limits = StoreLimitsBuilder::new()
-            .memory_size(16 << 20)
+            .memory_size(MEMORY)
             .memories(1)
             .tables(2)
             .table_elements(1024)
@@ -42,7 +44,10 @@ impl Live {
             },
         );
         store.limiter(|s| &mut s.limits);
-        store.set_hostcall_fuel(TRANSFER);
+        // Wasmtime ends the call when this is used up, before any import can answer. So it only
+        // has to cover what fits into the guest's memory: imports take texts and lists as
+        // references into that memory and compare their length with TRANSFER before copying.
+        store.set_hostcall_fuel(2 * MEMORY);
         store.set_max_component_handles(128);
         store.epoch_deadline_callback(|state| {
             Ok(if Instant::now() >= state.data().deadline {

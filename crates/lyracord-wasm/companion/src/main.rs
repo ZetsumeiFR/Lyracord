@@ -13,3 +13,7 @@ fn main() {
 }
 #[cfg(target_os = "macos")]
 mod darwin;
+// macOS has no such limit; there the client measures the helper.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+mod memory;
