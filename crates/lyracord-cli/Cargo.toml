@@ -1,0 +1,20 @@
+[package]
+name = "lyracord-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "lyracord"
+path = "src/main.rs"
+# The loader's library is also called `lyracord`; both would document into `doc/lyracord/`.
+doc = false
+
+[dependencies]
+clap.workspace = true
+
+[dev-dependencies]
+cargo_metadata.workspace = true
+
+[lints]
+workspace = true

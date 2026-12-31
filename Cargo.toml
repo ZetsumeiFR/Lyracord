@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+cargo_metadata = "0.23"
+clap = { version = "4.6", features = ["derive"] }
+
+[workspace.lints.rust]
+# hook, host, loader and image opt out with `#![allow(unsafe_code)]`.
+unsafe_code = "deny"
+
+[profile.dev]
+debug = "line-tables-only"
