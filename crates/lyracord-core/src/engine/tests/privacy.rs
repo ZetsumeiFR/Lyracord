@@ -30,6 +30,23 @@ fn text_setting(manifest: &mut Manifest) {
 const WITHHELD: &str = "one Warn: (text withheld, this plugin has seen private data)";
 
 #[test]
+fn storage_mutation_answers_are_private_before_the_next_log() {
+    for remove in [false, true] {
+        let (bench, lines) = listening();
+        bench.start_guest(Probe::new("one").with(needs_storage).on_enable(move |h| {
+            if remove {
+                h.storage_remove("fixture")?;
+            } else {
+                h.storage_set("fixture", b"value")?;
+            }
+            h.log(LogLevel::Warn, "operation finished");
+            Ok(())
+        }));
+        assert_eq!(lines.take(), [WITHHELD]);
+    }
+}
+
+#[test]
 fn a_third_party_plugin_can_speak_before_it_sees_private_data() {
     let (bench, lines) = listening();
     bench.start_guest(Probe::new("one").on_enable(|host| Err(repeats(host, "no luck"))));

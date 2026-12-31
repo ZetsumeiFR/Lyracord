@@ -4,5 +4,30 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dependencies]
+libc.workspace = true
+wasmtime.workspace = true
+wasmparser.workspace = true
+thiserror.workspace = true
+lyracord-api = { path = "../lyracord-api" }
+lyracord-core = { path = "../lyracord-core" }
+tempfile.workspace = true
+serde_json.workspace = true
+rustix = { workspace = true, features = ["process","event"] }
+scoped-tls-hkt.workspace = true
+serde.workspace = true
+sha2.workspace = true
+toml.workspace = true
+
+[build-dependencies]
+sha2.workspace = true
+
+[dev-dependencies]
+wat.workspace = true
+
 [lints]
 workspace = true
+
+[[bench]]
+name = "usefulness"
+harness = false
