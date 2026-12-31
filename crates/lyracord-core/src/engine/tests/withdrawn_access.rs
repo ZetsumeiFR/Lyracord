@@ -5,6 +5,94 @@ use lyracord_api::SettingValue;
 use super::*;
 
 #[test]
+fn restarting_the_same_file_does_not_restore_an_old_start_ticket() {
+    let bench = Bench::new();
+    let weak = bench.engine.downgrade();
+    let id = plugin_id("one");
+    let callback_id = id.clone();
+    let hash = [8; 32];
+    let mut previous = None;
+    let guest = Probe::new("one").on_enable(move |_| {
+        let current = weak.component_start(&callback_id, hash).unwrap();
+        assert!(current.admit());
+        if let Some(old) = previous.replace(current) {
+            assert!(!old.admit());
+        }
+        Ok(())
+    });
+    let permissions = guest.manifest.permissions.clone();
+    bench.add(guest, Origin::Component(hash));
+    bench.change(|e| {
+        e.consent_component(&id, hash, &permissions);
+        e.set_wanted(&id, true);
+    });
+    assert_eq!(bench.state("one"), PluginState::Enabled);
+    bench.want("one", false);
+    bench.want("one", true);
+    assert_eq!(bench.state("one"), PluginState::Enabled);
+}
+
+#[test]
+fn withdrawn_component_start_cannot_publish_its_old_failure() {
+    let bench = Arc::new(Bench::new());
+    let (pause, go, inside) = gate();
+    let pause = Mutex::new(pause);
+    let guest = Probe::new("one").on_enable(move |_| {
+        pause.lock().unwrap().pass();
+        Err(PluginError("stale".into()))
+    });
+    let m = guest.manifest.clone();
+    let hash = [7; 32];
+    bench.add(guest, Origin::Component(hash));
+    let other = bench.clone();
+    let id = m.id.clone();
+    let done = aside(move || {
+        other.change(|e| {
+            e.consent_component(&id, hash, &m.permissions);
+            e.set_wanted(&id, true);
+        })
+    });
+    inside.recv_timeout(HANG).unwrap();
+    bench.change(|e| e.revoke_permissions(&m.id));
+    go.send(()).unwrap();
+    done.recv_timeout(HANG).unwrap();
+    assert!(
+        matches!(bench.state("one"),PluginState::Unavailable{reason} if reason.contains("consent"))
+    );
+}
+
+#[test]
+fn component_settings_and_logs_close_after_digest_withdrawal() {
+    let memory = Memory::default();
+    let lines = memory.lines.clone();
+    let bench = Bench::with(memory);
+    let calls = Journal::default();
+    let seen = calls.clone();
+    let guest = Probe::new("one").on_disable(move |host| {
+        seen.add(if host.setting(&speed()).is_err() {
+            "refused"
+        } else {
+            "returned"
+        });
+        host.log(LogLevel::Info, "fixture");
+        Ok(())
+    });
+    let id = guest.manifest.id.clone();
+    let hash = [1; 32];
+    let permissions = guest.manifest.permissions.clone();
+    bench.add(guest, Origin::Component(hash));
+    bench.change(|edit| {
+        edit.consent_component(&id, hash, &permissions);
+        edit.set_wanted(&id, true);
+    });
+    bench.change(|edit| edit.consent_component(&id, [2; 32], &permissions));
+    assert_eq!(
+        (calls.take(), lines.take()),
+        (vec!["refused".to_owned()], vec![])
+    );
+}
+
+#[test]
 fn a_value_read_while_the_permission_goes_away_is_not_handed_over() {
     let memory = Memory::default();
     *memory.value.lock().expect("value") = Some(SECRET.into());

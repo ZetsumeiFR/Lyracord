@@ -91,15 +91,31 @@ impl<'a> SettingsEdit<'a> {
 
     /// Records that the user agreed just now. Adds to what is already granted.
     pub fn grant(&mut self, plugin: &PluginId, permissions: &BTreeSet<Permission>) {
-        self.0
-            .entry_mut(plugin)
+        let entry = self.0.entry_mut(plugin);
+        // A grant by ID alone is not consent for a particular component file.
+        entry.wasm_sha256 = None;
+        entry
             .granted_permissions
             .extend(permissions.iter().map(|one| one.as_str().to_owned()));
     }
 
     /// Takes back every permission, also those only a newer version knows.
     pub fn revoke_permissions(&mut self, plugin: &PluginId) {
-        self.0.entry_mut(plugin).granted_permissions.clear();
+        let entry = self.0.entry_mut(plugin);
+        entry.granted_permissions.clear();
+        entry.wasm_sha256 = None;
+    }
+
+    /// Approve exactly this file and permission set, replacing any previous approval.
+    pub fn consent_component(
+        &mut self,
+        plugin: &PluginId,
+        hash: [u8; 32],
+        permissions: &BTreeSet<Permission>,
+    ) {
+        self.revoke_permissions(plugin);
+        self.grant(plugin, permissions);
+        self.0.entry_mut(plugin).wasm_sha256 = Some(hash);
     }
 
     /// Stores one value. When the file repeats the setting, this one replaces them all.

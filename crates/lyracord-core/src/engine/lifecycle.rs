@@ -50,7 +50,7 @@ pub(super) struct Lifecycle {
     state: PluginState,
     wish: Wish,
     registration: Option<Registration>,
-    /// Of the last registration given.
+    /// Of the last enable attempt, including one cancelled before registration.
     generation: u64,
     /// The user turned the faulted plugin off or on, so its fault can be forgotten.
     forgiven: bool,
@@ -76,6 +76,10 @@ impl Lifecycle {
     /// Exists exactly while the plugin is enabled.
     pub(super) fn registration(&self) -> Option<Registration> {
         self.registration
+    }
+
+    pub(super) fn start_generation(&self) -> Option<u64> {
+        (self.state == PluginState::Enabling).then_some(self.generation)
     }
 
     pub(super) fn set_wish(&mut self, wish: Wish) {
@@ -124,12 +128,12 @@ impl Lifecycle {
                 }
                 (PluginState::Disabled | PluginState::Unavailable { .. }, Wish::On) => {
                     self.state = PluginState::Enabling;
+                    self.generation += 1;
                     self.unread_settings = false;
                     return Some(Step::Enable);
                 }
                 // The call to start it came back well, and nothing has stopped it since.
                 (PluginState::Enabling, _) => {
-                    self.generation += 1;
                     self.registration = Some(Registration {
                         generation: self.generation,
                     });

@@ -26,6 +26,7 @@ pub(super) struct PluginEntry {
     name: String,
     pub(super) enabled: bool,
     pub(super) granted_permissions: BTreeSet<String>,
+    pub(super) wasm_sha256: Option<[u8; 32]>,
     /// Which of these are known only a manifest can tell.
     pub(super) settings: Vec<Member>,
     unknown: Vec<Member>,
@@ -59,6 +60,7 @@ impl PluginEntry {
             name,
             enabled: false,
             granted_permissions: BTreeSet::new(),
+            wasm_sha256: None,
             settings: Vec::new(),
             unknown: Vec::new(),
         }
@@ -78,6 +80,7 @@ impl PluginEntry {
                     .ok_or_else(|| "the settings of a plugin are not an object".to_owned())?,
                 None => Vec::new(),
             },
+            wasm_sha256: fields.take("wasm_sha256", "a SHA-256 digest")?,
             unknown: fields.into_unknown(),
         })
     }
@@ -96,6 +99,9 @@ impl PluginEntry {
                 value: json::object(3, &self.settings),
             },
         ];
+        if let Some(hash) = self.wasm_sha256 {
+            members.push(Member::new("wasm_sha256", hash.to_vec()));
+        }
         members.extend_from_slice(&self.unknown);
         Member {
             name: self.name.clone(),
@@ -199,6 +205,11 @@ impl Settings {
             .collect()
     }
 
+    /// The exact component for which the user last approved the permission list.
+    pub fn wasm_sha256(&self, plugin: &PluginId) -> Option<[u8; 32]> {
+        self.entry(plugin)?.wasm_sha256
+    }
+
     /// The chosen value, or the schema's default when there is none.
     ///
     /// # Errors
@@ -233,7 +244,8 @@ impl Settings {
             .iter_mut()
             .filter_map(|entry| {
                 let granted = std::mem::take(&mut entry.granted_permissions);
-                (!granted.is_empty())
+                let approved = entry.wasm_sha256.take().is_some();
+                (approved || !granted.is_empty())
                     .then(|| json::decoded(&entry.name).unwrap_or_else(|| entry.name.clone()))
             })
             .collect()
