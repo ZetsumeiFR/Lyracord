@@ -36,8 +36,14 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["compone
 wat = "1"
 
 [workspace.lints.rust]
-# hook, host, loader and image opt out with `#![allow(unsafe_code)]`.
+# hook, host, loader and image opt out with `#![allow(unsafe_code)]`, and the generated bindings
+# of sdk with the same on their module.
 unsafe_code = "deny"
 
 [profile.dev]
 debug = "line-tables-only"
+
+# Plugins have limits in real time. Unoptimized, the interpreter is about 50 times slower, and
+# ordinary start-up work does not finish in its second.
+[profile.dev.package.pulley-interpreter]
+opt-level = 3

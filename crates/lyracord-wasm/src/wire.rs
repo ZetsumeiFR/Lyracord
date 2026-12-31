@@ -4,8 +4,13 @@ pub(crate) const BUILD: &str = concat!("LYRACORD-PULLEY-1 ", env!("LYRACORD_COMP
 pub(crate) const ARTIFACT_LIMIT: usize = 32 << 20;
 pub(crate) const COMPONENT_BYTES: usize = 4 << 20;
 pub(crate) const MEMORY: u64 = 512 << 20;
+/// Passing this ends the helper by SIGXCPU, a signal of its own. With only the hard limit it
+/// would be SIGKILL, which can come from anywhere.
 pub(crate) const CPU: u64 = 10;
+pub(crate) const CPU_HARD: u64 = CPU + 1;
+/// The component is not valid.
 pub(crate) const INVALID: i32 = 65;
+/// The component needs more than the helper may use. Not for a system short of memory.
 pub(crate) const RESOURCES: i32 = 66;
 #[cfg(lyracord_companion)]
 pub(crate) const INTERNAL: i32 = 70;

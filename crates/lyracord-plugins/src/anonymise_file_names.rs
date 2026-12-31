@@ -67,7 +67,7 @@ impl AnonymiseFileNames {
             },
         );
         let manifest = crate::manifest(
-            "anonymise-file-names",
+            crate::id::BuiltIn::AnonymiseFileNames,
             NAME,
             "Renames files before you upload them. The extension and the spoiler mark stay.",
             SiteId::UploadName,

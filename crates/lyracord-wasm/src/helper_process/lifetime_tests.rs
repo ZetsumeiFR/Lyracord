@@ -49,7 +49,7 @@ fn expired_wall_deadline_kills_and_reaps_the_specific_child() {
         let pid = Pid::from_raw(pid as i32).unwrap();
         identity = Some((pid, pidfd_open(pid, PidfdFlags::empty()).unwrap()));
     });
-    assert!(matches!(result, Err(SandboxError::PreparationLimit)));
+    assert!(matches!(result, Err(SandboxError::PreparationInterrupted)));
     let (pid, fd) = identity.unwrap();
     assert_eq!(
         poll(

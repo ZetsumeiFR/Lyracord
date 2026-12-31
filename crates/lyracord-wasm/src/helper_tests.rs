@@ -30,7 +30,7 @@ fn killed_helper_faults_only_its_plugin() {
     let (engine, _) = test_guests::start(tmp.path(), test_guests::load(&sandbox, &dir));
     let infos = engine.plugins();
     assert!(
-        matches!(&infos[0].state,PluginState::Faulted{reason} if reason.contains("too much memory or time"))
+        matches!(&infos[0].state,PluginState::Faulted{reason} if reason.contains("stopped from outside"))
     );
     assert_eq!(infos[1].state, PluginState::Enabled);
 }
@@ -94,7 +94,10 @@ fn independent_client_handles_share_the_two_helper_slots() {
 fn stand_in_failures_are_bounded_and_classified_without_deserializing() {
     use crate::helper_process::test_exchange;
     for (script, expected) in [
-        ("exec /bin/cat >/dev/null", "budget"),
+        ("exec /bin/cat >/dev/null", "outside"),
+        ("kill -KILL $$", "outside"),
+        ("kill -ABRT $$", "outside"),
+        ("exit 66", "budget"),
         ("exit 0", "protocol"),
         ("printf 'other-build\\n'", "protocol"),
         ("printf '%s\\n\\377\\377\\377\\377' \"$1\"", "protocol"),
@@ -107,6 +110,7 @@ fn stand_in_failures_are_bounded_and_classified_without_deserializing() {
         assert!(
             match expected {
                 "budget" => matches!(err, SandboxError::PreparationLimit),
+                "outside" => matches!(err, SandboxError::PreparationInterrupted),
                 "protocol" => matches!(err, SandboxError::HelperProtocol),
                 "damaged" => matches!(err, SandboxError::Component),
                 _ => unreachable!(),
@@ -114,4 +118,69 @@ fn stand_in_failures_are_bounded_and_classified_without_deserializing() {
             "{expected}: {err}"
         );
     }
+}
+
+/// Every other part of these replies is right, so only the named check can refuse them.
+#[test]
+fn a_reply_of_another_build_or_a_short_one_never_leaves_the_exchange() {
+    use crate::helper_process::stand_in;
+    let wall = Duration::from_secs(30);
+    let whole = "printf '%s\\n\\000\\000\\000\\004good' \"$1\"";
+    assert_eq!(stand_in(whole, wall).unwrap(), b"good");
+    for script in [
+        "printf '%s!\\n\\000\\000\\000\\004good' \"${1%?}\"",
+        "printf '%s\\n\\000\\000\\000\\004goo' \"$1\"",
+        "printf '%s\\n\\000\\000' \"$1\"",
+    ] {
+        assert!(
+            matches!(stand_in(script, wall), Err(SandboxError::HelperProtocol)),
+            "{script}"
+        );
+    }
+}
+
+/// With one limit, Linux ends an overrun by the same signal as a kill from outside.
+#[test]
+fn the_processor_limit_has_a_signal_of_its_own() {
+    use crate::helper_process::stand_in;
+    let wall = Duration::from_secs(60);
+    let limits =
+        r#"test "$(ulimit -St)" -lt "$(ulimit -Ht)" && printf '%s\n\000\000\000\004good' "$1""#;
+    assert_eq!(stand_in(limits, wall).unwrap(), b"good");
+    // One second instead of ten; the kernel does the rest.
+    let burn = "ulimit -St 1; while :; do :; done";
+    assert!(matches!(
+        stand_in(burn, wall),
+        Err(SandboxError::PreparationLimit)
+    ));
+}
+
+/// An ignored signal stays ignored in a child process, unless somebody resets it.
+#[test]
+fn a_client_that_ignores_the_processor_signal_still_recognises_an_overrun() {
+    use crate::helper_process::stand_in;
+    const KEY: &str = "LYRACORD_TEST_IGNORES_XCPU";
+    const NAME: &str =
+        "helper_tests::a_client_that_ignores_the_processor_signal_still_recognises_an_overrun";
+    if std::env::var_os(KEY).is_some() {
+        let burn = "ulimit -St 1; ulimit -Ht 2; while :; do :; done";
+        let result = stand_in(burn, Duration::from_secs(60));
+        assert!(
+            matches!(result, Err(SandboxError::PreparationLimit)),
+            "{result:?}"
+        );
+        return;
+    }
+    let client = std::process::Command::new("/bin/sh")
+        .args(["-c", "trap '' XCPU; exec \"$@\"", "sh"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--exact", NAME])
+        .env(KEY, "1")
+        .output()
+        .unwrap();
+    assert!(
+        client.status.success(),
+        "{}",
+        String::from_utf8_lossy(&client.stdout)
+    );
 }

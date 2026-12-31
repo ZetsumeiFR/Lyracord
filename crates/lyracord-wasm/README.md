@@ -20,8 +20,12 @@ label = "Enable here"
 default = false
 ```
 
-`description`, `authors` and `settings` are optional; unknown fields are
-errors. Setting defaults may be booleans, integers or strings. File and
+`description`, `authors`, `required-sites` and `settings` are optional; unknown
+fields are errors. Setting defaults may be booleans, integers or strings, with
+`min` and `max` for integers and `options` for strings; `docs/plugins.md` has the
+whole format, and `parse_manifest` is its only reader. The source of
+`SandboxError::Manifest` tells what is wrong. It can repeat the file, so show it
+to the author and not in the client. File and
 component manifests must be identical and the ID must match the directory
 name. Files must be regular files, not links. Supply a trusted parent for the
 `plugins` directory and a separate, host-owned private storage directory.
@@ -30,7 +34,16 @@ name. Files must be regular files, not links. Supply a trusted parent for the
 
 Use **one `Sandbox` per running client**, cloned wherever necessary: it owns
 the interpreter, shared epoch ticker and the 32-instance admission counter.
-Open it on a worker with `Sandbox::open(&absolute_compiler_path)`. An unavailable
+Open it on a worker with `Sandbox::open_remembering(&absolute_compiler_path,
+FailureMemory::new(&folder))`, with a private folder of the host's own. A file
+that is refused, or that needs more memory or processor time than the helper
+may use, is then recorded by its hash and faults at once at the next start,
+without a helper process. Another file or another build of the compiler is tried
+again, and so is everything that is not certainly the file's fault: a kill from
+outside, the wall clock, a helper that cannot start, a system without memory.
+At most 64 records are kept. When the **user** asks to turn
+such a plugin on, call `FailureMemory::forget(&hash)` first; the engine cannot
+tell this from an ordinary start. `Sandbox::open` remembers nothing. An unavailable
 or mismatched companion disables **third-party plugins only**. Never select
 the compiler from settings, the plugin tree, `$PATH` or a plugin manifest.
 Skip discovery altogether in recovery. On a worker, use
@@ -94,10 +107,16 @@ not kill a filesystem operation in progress.
 | Component handles / Wasm stack | 128 / 256 KiB |
 | Activation | 16,000,000 fuel and 1 s **in total** across core start, manifest and enable; compilation is separate |
 | Ordinary guest call | 8,000,000 fuel; 20 ms deadline; monotonic time checked on each 2 ms epoch |
-| Host transfer | 64 KiB canonical lifting fuel per transfer; bounded lowered data; import fuel charged for work and bytes |
+| Host transfer | 64 KiB per call. An import is given a reference into guest memory and copies nothing that is longer: storage answers with an error, `setting` with none, and `log` writes a fixed line. A longer replacement faults the plugin (the SDK leaves it out instead). Import fuel is charged for work and bytes. |
 | Enabled components | 32 per client sandbox |
 | Storage | 1 MiB per plugin, UTF-8 key bytes plus value bytes; at most 1,024 keys |
 | Logging | 200 Unicode scalars, controls replaced; 10 lines per rolling second per plugin; shared queue of 64 lines |
+
+The 10 s of CPU stay: the slowest ordinary plugin measured needs 1.7 s, a slow
+laptop several times that, and a failure costs its time only once now.
+A fault says in fixed words which limit it was; `RAN_TOO_LONG` covers fuel and
+clock, because which comes first depends on the computer. Development builds
+optimize the interpreter (root `Cargo.toml`) so that these clocks mean the same.
 
 Fuel and epochs stop guest code, not a blocking Rust function. **Every
 service added later must return promptly, do no I/O, and never wait for the
@@ -114,6 +133,8 @@ Linux syscall trace reports a skip when `strace` is not installed.
 release-mode Rust fixtures to remain enabled and edit a 4,000-character message.
 Their measured compilation costs are not a worst-case bound for all accepted
 inputs. Compilation runs in a disposable process, not in the client.
+`cargo bench -p lyracord-wasm --bench pipeline` measures a small message through
+1 and 32 plugins, which all have to keep their real deadline.
 
 ## Shipping the compiler (todos 11, 12, 22)
 
@@ -152,5 +173,9 @@ signal. Darwin also samples the child’s physical footprint via `proc_pid_rusag
 and kills on excess; sampling can observe a transient overshoot. A lifetime
 channel and Darwin parent-identity watchdog terminate compilation when the
 client disappears. The parent independently enforces the wall deadline even
-when either pipe would block. Native Darwin signing, footprint enforcement
+when either pipe would block. The soft processor limit lies one second below the
+hard one, so an overrun is SIGXCPU and not a kill like any other. On Linux the
+helper's allocator tells its address-space limit, exit code 66, from a system
+without memory. On Darwin the measured footprint is the helper's own and is
+remembered too; that has not yet run on a Mac. Native Darwin signing, footprint enforcement
 and lifecycle checks are required on the Mac before shipping there.

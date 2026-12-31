@@ -1,0 +1,11 @@
+api-version = "1.0.0"
+id = "example"
+name = "Example"
+version = "0.1.0"
+description = "Ends every message with a wave."
+permissions = ["message-send"]
+
+[[settings]]
+key = "wave"
+label = "What to add"
+default = "o/"

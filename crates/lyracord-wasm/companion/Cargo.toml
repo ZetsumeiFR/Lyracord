@@ -18,8 +18,6 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["craneli
 wasmparser = "=0.264.0"
 rustix = { version = "1", features = ["process"] }
 thiserror = "2"
-
-[target.'cfg(target_os="macos")'.dependencies]
 libc = "0.2"
 
 [build-dependencies]

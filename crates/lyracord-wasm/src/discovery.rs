@@ -1,11 +1,7 @@
-use crate::{ComponentPlugin, Sandbox, SandboxError};
-use lyracord_api::{
-    Manifest, Permission, PluginId, SettingKind, SettingSpec, SettingsSchema, SiteId,
-};
+use crate::{ComponentPlugin, ManifestProblem, Sandbox, SandboxError, parse_manifest};
+use lyracord_api::PluginId;
 use rustix::fs::{Dir, Mode, OFlags, open, openat};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
 use std::os::unix::fs::MetadataExt;
@@ -19,96 +15,6 @@ const DIR: OFlags = OFlags::DIRECTORY
     .union(OFlags::CLOEXEC)
     .union(OFlags::RDONLY)
     .union(OFlags::NOFOLLOW);
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-struct Description {
-    api_version: String,
-    id: String,
-    name: String,
-    version: String,
-    #[serde(default)]
-    description: String,
-    #[serde(default)]
-    authors: Vec<String>,
-    permissions: Vec<String>,
-    #[serde(default)]
-    settings: Vec<Setting>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Setting {
-    key: String,
-    label: String,
-    #[serde(default)]
-    description: String,
-    default: toml::Value,
-}
-
-impl Description {
-    fn manifest(self, folder: &str) -> Result<Manifest, SandboxError> {
-        let invalid = || SandboxError::Manifest;
-        if self.api_version != "1.0.0" {
-            return Err(SandboxError::Version);
-        }
-        if self.id != folder {
-            return Err(SandboxError::Identity);
-        }
-        let id = self.id.parse().map_err(|_| invalid())?;
-        let mut permissions = BTreeSet::new();
-        let mut optional_sites = BTreeSet::new();
-        for item in self.permissions {
-            let p = item.parse().map_err(|_| invalid())?;
-            if !permissions.insert(p) {
-                return Err(invalid());
-            }
-            match p {
-                Permission::MessageSend | Permission::MessageEdit => {
-                    optional_sites.insert(SiteId::MessageSend);
-                }
-                Permission::UploadName => {
-                    optional_sites.insert(SiteId::UploadName);
-                }
-                Permission::Typing => {
-                    optional_sites.insert(SiteId::Typing);
-                }
-                Permission::Telemetry => return Err(invalid()),
-                Permission::Storage => {}
-            }
-        }
-        let mut specs = Vec::new();
-        for s in self.settings {
-            let kind = match s.default {
-                toml::Value::String(default) => SettingKind::Text { default },
-                toml::Value::Integer(default) => SettingKind::Integer {
-                    default,
-                    min: i64::MIN,
-                    max: i64::MAX,
-                },
-                toml::Value::Boolean(default) => SettingKind::Bool { default },
-                _ => return Err(invalid()),
-            };
-            specs.push(SettingSpec {
-                key: s.key.parse().map_err(|_| invalid())?,
-                label: s.label,
-                description: s.description,
-                kind,
-                needs_restart: false,
-            });
-        }
-        Ok(Manifest {
-            id,
-            name: self.name,
-            version: self.version.parse().map_err(|_| invalid())?,
-            description: self.description,
-            authors: self.authors,
-            permissions,
-            required_sites: BTreeSet::new(),
-            optional_sites,
-            settings: SettingsSchema::new(specs).map_err(|_| invalid())?,
-        })
-    }
-}
 
 fn bytes(dir: &File, name: &str, max: usize) -> Result<Vec<u8>, SandboxError> {
     let file = File::from(
@@ -195,24 +101,30 @@ impl Sandbox {
     fn load(&self, root: &File, name: &str) -> Result<ComponentPlugin, SandboxError> {
         let dir =
             File::from(openat(root, name, DIR, Mode::empty()).map_err(|_| SandboxError::File)?);
-        let raw = bytes(&dir, "plugin.toml", 16 * 1024)?;
-        let text = str::from_utf8(&raw).map_err(|_| SandboxError::Manifest)?;
-        #[derive(Deserialize)]
-        struct VersionHeader {
-            #[serde(rename = "api-version")]
-            api: String,
+        let candidate = self.read(&dir)?;
+        if candidate.manifest().id.as_str() == name {
+            Ok(candidate)
+        } else {
+            Err(SandboxError::Identity)
         }
-        if toml::from_str::<VersionHeader>(text)
-            .map_err(|_| SandboxError::Manifest)?
-            .api
-            != "1.0.0"
-        {
-            return Err(SandboxError::Version);
-        }
-        let manifest = toml::from_str::<Description>(text)
-            .map_err(|_| SandboxError::Manifest)?
-            .manifest(name)?;
-        let wasm = bytes(&dir, "plugin.wasm", crate::COMPONENT_BYTES)?;
+    }
+
+    /// Reads one plugin by the rules of [`discover`](Self::discover), except that its folder
+    /// can have any name. For the author's own check; nothing runs yet.
+    ///
+    /// # Errors
+    /// Those with which the client refuses the same files.
+    pub fn candidate(&self, folder: &Path) -> Result<ComponentPlugin, SandboxError> {
+        let dir = open(folder, DIR, Mode::empty()).map_err(|_| SandboxError::File)?;
+        self.read(&File::from(dir))
+    }
+
+    fn read(&self, dir: &File) -> Result<ComponentPlugin, SandboxError> {
+        let raw = bytes(dir, "plugin.toml", 16 * 1024)?;
+        let text = str::from_utf8(&raw)
+            .map_err(|error| SandboxError::Manifest(ManifestProblem::new(error.to_string())))?;
+        let manifest = parse_manifest(text)?;
+        let wasm = bytes(dir, "plugin.wasm", crate::COMPONENT_BYTES)?;
         Ok(ComponentPlugin::candidate(
             self.clone(),
             manifest,

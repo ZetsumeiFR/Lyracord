@@ -1,0 +1,3 @@
+# Not a plugin: the examples in docs/plugins.md are compiled as doc tests of this crate, and
+# `#[export]` reads the permissions of the crate it is used in.
+permissions = ["message-send", "message-edit", "upload-name", "typing", "storage"]

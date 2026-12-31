@@ -1,3 +1,6 @@
+// Not every test file uses every helper.
+#![allow(dead_code)]
+
 use lyracord_api::{ChannelId, MessageKind, MessageSend, SiteId};
 use lyracord_core::{engine::Engine, settings::SettingsStore};
 use lyracord_wasm::{ComponentPlugin, PluginServices, Sandbox};

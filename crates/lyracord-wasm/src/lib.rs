@@ -10,9 +10,11 @@ mod activation_tests;
 mod admission;
 mod compiler;
 mod error;
+mod failures;
 mod helper_process;
+mod manifest;
 mod wire;
-pub use error::SandboxError;
+pub use error::{ManifestProblem, SandboxError};
 mod discovery;
 mod guest;
 #[cfg(test)]
@@ -22,7 +24,9 @@ mod services;
 #[cfg(test)]
 mod tests;
 pub use discovery::Discovery;
-pub use guest::ComponentPlugin;
+pub use failures::FailureMemory;
+pub use guest::{ComponentPlugin, RAN_TOO_LONG};
+pub use manifest::{API_VERSION, parse_manifest};
 pub use services::{LogLine, PluginServices};
 
 use std::sync::{Arc, atomic::AtomicUsize};
@@ -39,12 +43,20 @@ struct Runtime {
     activation_probe: std::sync::Mutex<Option<activation_tests::Probe>>,
     engine: Engine,
     helper: helper_process::Program,
+    failures: Option<FailureMemory>,
     enabled: AtomicUsize,
     compilers: Arc<compiler::slots::Slots>,
     registrations: Arc<AtomicUsize>,
     #[cfg(test)]
     compiler_waiting: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
+
+/// Where the build of this crate left the compiler helper. It exists only on the machine that
+/// built Lyracord, and [`Sandbox::open`] checks its content like that of an installed one.
+pub fn built_helper() -> &'static std::path::Path {
+    std::path::Path::new(env!("LYRACORD_BUILT_HELPER"))
+}
+
 struct WorkerPermit(Arc<AtomicUsize>);
 impl WorkerPermit {
     fn take(count: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
@@ -71,13 +83,24 @@ impl Sandbox {
     /// # Errors
     /// Returns an error instead of falling back to native code.
     pub fn open(path: &std::path::Path) -> Result<Self, SandboxError> {
-        static SLOTS: std::sync::OnceLock<Arc<compiler::slots::Slots>> = std::sync::OnceLock::new();
-        Self::open_in_pool(path, SLOTS.get_or_init(Default::default).clone())
+        Self::open_with(path, compiler::slots::shared(), None)
     }
 
-    fn open_in_pool(
+    /// Like [`open`](Self::open), but does not prepare a file again that failed before. For the
+    /// client; an author's check always tries.
+    /// # Errors
+    /// Those of [`open`](Self::open).
+    pub fn open_remembering(
+        path: &std::path::Path,
+        failures: FailureMemory,
+    ) -> Result<Self, SandboxError> {
+        Self::open_with(path, compiler::slots::shared(), Some(failures))
+    }
+
+    fn open_with(
         path: &std::path::Path,
         compilers: Arc<compiler::slots::Slots>,
+        failures: Option<FailureMemory>,
     ) -> Result<Self, SandboxError> {
         let helper = helper_process::Program::open(path)?;
         {
@@ -91,6 +114,7 @@ impl Sandbox {
             activation_probe: Default::default(),
             engine,
             helper,
+            failures,
             enabled: AtomicUsize::new(0),
             compilers,
             registrations: Default::default(),
@@ -113,10 +137,26 @@ impl Sandbox {
 
     #[cfg(test)]
     fn new() -> Result<Self, SandboxError> {
-        Self::open_in_pool(
-            std::path::Path::new(env!("LYRACORD_BUILT_HELPER")),
-            Default::default(),
-        )
+        Self::open_with(built_helper(), Default::default(), None)
+    }
+
+    /// Like [`prepare`](Self::prepare), unless this very file failed before.
+    fn prepare_once(
+        &self,
+        sha256: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<helper_process::TrustedArtifact, SandboxError> {
+        if let Some(failures) = &self.0.failures {
+            failures.recall(sha256)?;
+        }
+        self.prepare(bytes)
+            .inspect_err(|error| self.remember(sha256, error))
+    }
+
+    fn remember(&self, sha256: &[u8; 32], error: &SandboxError) {
+        if let Some(failures) = &self.0.failures {
+            failures.remember(sha256, error);
+        }
     }
 
     /// # Errors

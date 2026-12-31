@@ -1,0 +1,27 @@
+api-version = "1.0.0"
+id = "complete"
+name = "Complete"
+version = "0.1.0"
+permissions = ["message-send", "message-edit", "upload-name", "typing", "storage"]
+required-sites = ["message-send"]
+
+[[settings]]
+key = "active"
+label = "Active"
+default = true
+
+[[settings]]
+key = "count"
+label = "Count"
+default = 3
+min = 1
+max = 9
+
+[[settings]]
+key = "style"
+label = "Style"
+default = "loud \"quoted\" and\\slashed"
+options = [
+    { value = "loud \"quoted\" and\\slashed", label = "Loud" },
+    { value = "calm", label = "Calm" },
+]

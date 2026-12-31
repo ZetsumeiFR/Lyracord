@@ -13,6 +13,7 @@ impl Approved {
         if self.pre.is_none() {
             let sandbox = candidate.sandbox.clone();
             let bytes = Arc::clone(&candidate.bytes);
+            let hash = candidate.hash;
             let worker_attempt = attempt.clone();
             let compiled = candidate.sandbox.compile_on_worker(move || {
                 checkpoint!(&sandbox, Slot);
@@ -20,7 +21,7 @@ impl Approved {
                     return Ok(None);
                 }
                 checkpoint!(&sandbox, Compile);
-                sandbox.prepare(&bytes).map(Some)
+                sandbox.prepare_once(&hash, &bytes).map(Some)
             });
             if matches!(compiled, Ok(None)) {
                 return Ok(None);
@@ -31,10 +32,12 @@ impl Approved {
             }
             if let Some(artifact) = compiled? {
                 checkpoint!(&candidate.sandbox, Load);
-                self.pre = Some(ComponentPlugin::link(
-                    &candidate.sandbox,
-                    artifact.load(&candidate.sandbox.0.engine)?,
-                )?);
+                // Only here does it show whether the interface fits.
+                let linked = artifact
+                    .load(&candidate.sandbox.0.engine)
+                    .and_then(|component| ComponentPlugin::link(&candidate.sandbox, component))
+                    .inspect_err(|error| candidate.sandbox.remember(&candidate.hash, error))?;
+                self.pre = Some(linked);
             }
         }
         let pre = self.pre.as_ref().ok_or(SandboxError::Interface)?;
@@ -95,7 +98,7 @@ impl Approved {
         let ran = self.call_armed(host, |l| {
             checkpoint!(&sandbox, Enable, l.store);
             if Instant::now() >= l.store.data().deadline {
-                return Err(wasmtime::Error::msg("activation deadline"));
+                return Err(wasmtime::Trap::Interrupt.into());
             }
             if !attempt.admit() {
                 return Ok(false);

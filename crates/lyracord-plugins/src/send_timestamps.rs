@@ -19,7 +19,7 @@ impl SendTimestamps {
     #[must_use]
     pub fn new(clock: Clock) -> Self {
         let manifest = crate::manifest(
-            "send-timestamps",
+            crate::id::BuiltIn::SendTimestamps,
             "SendTimestamps",
             "Turns a time in backticks, like `14:30` or `2027-01-05 14:30`, into a timestamp \
              that everyone sees in their own time zone. Use double backticks to keep the text.",
