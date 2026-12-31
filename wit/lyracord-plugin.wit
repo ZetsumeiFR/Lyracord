@@ -1,0 +1,29 @@
+package lyracord:plugin@1.0.0;
+
+/// 1.x only adds optional interfaces or exports. Do not extend an existing
+/// record, variant, signature, or required import in place. A later host must
+/// retain this world. A later plugin targeting this world works on 1.0; one
+/// using a later interface must declare that minimum API in plugin.toml and
+/// a 1.0 host refuses it rather than silently dropping the dependency.
+interface host {
+    /// Settings are JSON scalars; none means unavailable.
+    setting: func(key: string) -> option<string>;
+    log: func(message: string);
+    storage-get: func(key: string) -> result<option<list<u8>>>;
+    storage-set: func(key: string, value: list<u8>) -> result;
+    storage-remove: func(key: string) -> result;
+}
+
+world plugin {
+    import host;
+    /// Must return the same manifest text as plugin.toml (UTF-8).
+    export manifest: func() -> string;
+    export enable: func();
+    export disable: func();
+    export settings-changed: func();
+    /// ok(none) passes, ok(some(text)) replaces, and err blocks.
+    export message-send: func(channel: u64, edit: bool, text: string) -> result<option<string>>;
+    export upload-name: func(name: string) -> result<option<string>>;
+    /// True blocks the notice.
+    export typing: func(channel: u64) -> bool;
+}

@@ -3,6 +3,24 @@ mod interruption;
 mod processes;
 mod unknown;
 
+#[test]
+fn grant_by_id_invalidates_the_component_hash() {
+    let mut settings = Settings::default();
+    let mut e = SettingsEdit::new(&mut settings);
+    e.consent_component(&plugin(), [1; 32], &Default::default());
+    e.grant(&plugin(), &[Permission::Storage].into());
+    assert_eq!(e.wasm_sha256(&plugin()), None);
+}
+
+#[test]
+fn revoke_clears_the_hash_even_without_grants() {
+    let mut settings = Settings::default();
+    let mut e = SettingsEdit::new(&mut settings);
+    e.consent_component(&plugin(), [1; 32], &Default::default());
+    e.revoke_permissions(&plugin());
+    assert_eq!(e.wasm_sha256(&plugin()), None);
+}
+
 use std::fs;
 use std::path::Path;
 use std::time::Duration;

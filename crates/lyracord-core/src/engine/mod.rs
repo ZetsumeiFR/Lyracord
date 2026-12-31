@@ -56,6 +56,7 @@
 //! The engine catches a panic but cannot keep the process's panic hook from printing it first.
 //! The host must set a hook that leaves the message out.
 
+mod activation;
 mod delivery;
 mod event;
 mod host;
@@ -71,6 +72,7 @@ use std::sync::Arc;
 use lyracord_api::{Manifest, Plugin, PluginId, SiteId};
 use thiserror::Error;
 
+pub use activation::{ComponentStart, WeakEngine};
 pub use delivery::{Delivery, Outcome, Pending};
 pub use event::Event;
 pub use lifecycle::PluginState;
