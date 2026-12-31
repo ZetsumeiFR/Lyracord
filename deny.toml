@@ -21,4 +21,6 @@ allow = [
     "Unlicense",
     "Zlib",
 ]
+# Mozilla's list of certificate authorities: data, whose license only asks to be passed on with it.
+exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
 unused-allowed-license = "allow"
