@@ -1,0 +1,161 @@
+//! Where Lyracord keeps its files.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use thiserror::Error;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    /// Holds the settings.
+    pub config: PathBuf,
+    /// Holds everything else.
+    pub data: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PathsError {
+    #[error("LYRACORD_HOME must be an absolute path, not {}", .0.display())]
+    RelativeOverride(PathBuf),
+    #[error("HOME is not set to an absolute path")]
+    NoHome,
+}
+
+#[derive(Clone, Copy)]
+enum Platform {
+    Linux,
+    MacOs,
+}
+
+const PLATFORM: Platform = if cfg!(target_os = "macos") {
+    Platform::MacOs
+} else {
+    Platform::Linux
+};
+
+impl Paths {
+    /// # Errors
+    /// When the environment names no usable folder.
+    pub fn from_env() -> Result<Self, PathsError> {
+        Self::resolve(PLATFORM, |name| std::env::var_os(name))
+    }
+
+    fn resolve(
+        platform: Platform,
+        variable: impl Fn(&str) -> Option<OsString>,
+    ) -> Result<Self, PathsError> {
+        let folder = |name| {
+            variable(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        if let Some(all) = folder("LYRACORD_HOME") {
+            // The loader does not run in the folder the command line was called from.
+            return if all.is_absolute() {
+                Ok(Self {
+                    config: all.clone(),
+                    data: all,
+                })
+            } else {
+                Err(PathsError::RelativeOverride(all))
+            };
+        }
+        let absolute = |name| folder(name).filter(|path| path.is_absolute());
+        let home = |inside: &str| {
+            absolute("HOME")
+                .map(|home| home.join(inside))
+                .ok_or(PathsError::NoHome)
+        };
+        match platform {
+            Platform::Linux => {
+                // The XDG specification says to ignore relative paths.
+                let base = |name, fallback| absolute(name).map_or_else(|| home(fallback), Ok);
+                Ok(Self {
+                    config: base("XDG_CONFIG_HOME", ".config")?.join("lyracord"),
+                    data: base("XDG_DATA_HOME", ".local/share")?.join("lyracord"),
+                })
+            }
+            Platform::MacOs => {
+                let both = home("Library/Application Support/Lyracord")?;
+                Ok(Self {
+                    config: both.clone(),
+                    data: both,
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve(
+        platform: Platform,
+        variables: &[(&str, &str)],
+    ) -> Result<(String, String), PathsError> {
+        let text = |path: PathBuf| path.to_str().expect("UTF-8").to_owned();
+        Paths::resolve(platform, |name| {
+            variables
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, value)| OsString::from(value))
+        })
+        .map(|paths| (text(paths.config), text(paths.data)))
+    }
+
+    #[test]
+    fn settings_paths_follow_the_platform_and_the_override() {
+        let mac = "/h/Library/Application Support/Lyracord";
+        let xdg = [
+            ("HOME", "/h"),
+            ("XDG_CONFIG_HOME", "/c"),
+            ("XDG_DATA_HOME", "/d"),
+        ];
+        let relative = [
+            ("HOME", "/h"),
+            ("XDG_CONFIG_HOME", "c"),
+            ("XDG_DATA_HOME", ""),
+        ];
+        let all = [
+            ("HOME", "/h"),
+            ("XDG_CONFIG_HOME", "/c"),
+            ("LYRACORD_HOME", "/l"),
+        ];
+        for (platform, variables, config, data) in [
+            (
+                Platform::Linux,
+                &xdg[..1],
+                "/h/.config/lyracord",
+                "/h/.local/share/lyracord",
+            ),
+            (Platform::Linux, &xdg[..], "/c/lyracord", "/d/lyracord"),
+            (
+                Platform::Linux,
+                &relative[..],
+                "/h/.config/lyracord",
+                "/h/.local/share/lyracord",
+            ),
+            (Platform::Linux, &all[..], "/l", "/l"),
+            (Platform::MacOs, &xdg[..], mac, mac),
+            (Platform::MacOs, &all[..], "/l", "/l"),
+        ] {
+            let found = resolve(platform, variables);
+            assert_eq!(
+                found,
+                Ok((config.to_owned(), data.to_owned())),
+                "{variables:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_paths_are_never_relative_to_the_current_folder() {
+        for platform in [Platform::Linux, Platform::MacOs] {
+            let relative = resolve(platform, &[("HOME", "/h"), ("LYRACORD_HOME", "l")]);
+            assert_eq!(relative, Err(PathsError::RelativeOverride("l".into())));
+            assert_eq!(resolve(platform, &[("HOME", "h")]), Err(PathsError::NoHome));
+            assert_eq!(resolve(platform, &[]), Err(PathsError::NoHome));
+        }
+    }
+}
