@@ -21,8 +21,8 @@ pub use send_timestamps::SendTimestamps;
 pub use silent_typing::SilentTyping;
 
 use lyracord_api::{
-    Host, LogLevel, Manifest, Permission, SettingKey, SettingKind, SettingSpec, SettingValue,
-    SettingsSchema, SiteId,
+    Host, LogLevel, Manifest, Permission, Plugin, SettingKey, SettingKind, SettingSpec,
+    SettingValue, SettingsSchema, SiteId,
 };
 
 use id::BuiltIn;
@@ -32,6 +32,18 @@ pub type Clock = Box<dyn Fn() -> jiff::ZonedDateTime + Send>;
 
 /// Draws 64 random bits.
 pub type Random = Box<dyn FnMut() -> u64 + Send>;
+
+/// Every built-in plugin, new and without anything turned on. `clock` and `random` give each plugin
+/// that needs one its own.
+pub fn all(clock: impl Fn() -> Clock, random: impl Fn() -> Random) -> Vec<Box<dyn Plugin>> {
+    vec![
+        Box::new(AnonymiseFileNames::new(clock(), random())),
+        Box::new(ClearUrls::new()),
+        Box::new(NoTrack::new()),
+        Box::new(SendTimestamps::new(clock())),
+        Box::new(SilentTyping::new()),
+    ]
+}
 
 #[expect(clippy::expect_used, reason = "the texts are constants of this crate")]
 fn manifest(

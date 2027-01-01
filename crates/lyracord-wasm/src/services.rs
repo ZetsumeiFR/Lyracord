@@ -79,6 +79,7 @@ impl PluginServices {
             OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
+        disk::remove_unfinished(&dir);
         let shared = Arc::new(Shared::default());
         for id in ids {
             match disk::preload(&directory, id) {

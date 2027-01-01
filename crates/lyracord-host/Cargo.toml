@@ -4,5 +4,31 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[dependencies]
+libc.workspace = true
+lyracord-api.workspace = true
+lyracord-build = { path = "../lyracord-build" }
+lyracord-core = { path = "../lyracord-core" }
+lyracord-hook = { path = "../lyracord-hook" }
+lyracord-image = { path = "../lyracord-image" }
+lyracord-locate = { path = "../lyracord-locate" }
+lyracord-phoenix = { path = "../lyracord-phoenix" }
+lyracord-plugins = { path = "../lyracord-plugins" }
+lyracord-wasm = { path = "../lyracord-wasm" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+# The two halves of tests/stand_in: a program in the place of the client, and the library loaded into it.
+[[example]]
+name = "stand-in-phoenix"
+
+[[example]]
+name = "stand-in-loader"
+crate-type = ["cdylib"]
+
 [lints]
 workspace = true

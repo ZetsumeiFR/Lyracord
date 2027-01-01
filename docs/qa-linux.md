@@ -161,6 +161,69 @@ with an imitating name is refused was tested with stand-ins, and by the reviewer
 memory. No nickname was in the real store, so its form is not known. Also not known: the
 title while settings are open and with unread counts, and how soon a rename reaches the store.
 
+## With Lyracord
+
+`lyracord launch` takes the client from `$XDG_DATA_HOME/lyracord/phoenix`, which in the session is
+`profile/client/data/lyracord/phoenix`. Link the store of the tests there once:
+
+```sh
+ln -s ~/.cache/lyracord/phoenix ~/.cache/lyracord/qa-linux/profile/client/data/lyracord/phoenix
+cargo build -p lyracord-cli -p lyracord-loader --features lyracord-loader/qa
+scripts/qa/linux.sh run --detach lyracord launch
+```
+
+Beside it are `status.json` (what runs, and why something does not), `recovery.json` (the marker; its rules
+are in `crates/lyracord-core/src/recovery/mod.rs`) and `logs/lyracord.log`. None of them holds private data.
+For the compile helper of third-party plugins, and for a release build, copy `lyracord` to `bin`,
+`liblyracord.so` to `lib` and `lyracord-wasm-compiler` to `libexec` of one folder below
+`~/.cache/lyracord/target`, and run `bin/lyracord` from there by its path. Measure only a release build: the
+debug library needs 1.8 s to read the client, the release one 0.1 s.
+
+Always build both with one command. The launcher refuses a library from other sources, even with the same version,
+and then starts the client without Lyracord.
+
+The cargo feature `qa` adds switches, each given as `NAME=value` to `run`:
+
+| Switch | Effect |
+| --- | --- |
+| `LYRACORD_QA_ABORT=marked` | Aborts right after the marker was written, without a named site. |
+| `LYRACORD_QA_ABORT=<site>` | Aborts while this site is being installed, also when it is not ready. |
+| `LYRACORD_QA_MISSING=<site>,...` | Treats these sites as missing. |
+
+**Crash the real client only with `LYRACORD_QA_ABORT`.** It ends the client before its own code runs, so its
+crash reporter does not exist yet and nothing is sent to Discord: checked on 2027-01-01, the client's
+`crashes` folder did not change. Every other crash sends Discord a report; test it with the stand-in client
+in `crates/lyracord-host/tests/stand_in`.
+
+The client keeps `LD_PRELOAD` as it was started with, so its own reports tell about Lyracord. So do the programs
+of its package, such as the crash handler, and whatever it uses to start itself again. Every other program that it
+starts, such as `xdg-open` and through it a browser, gets the variable without Lyracord's library. The library
+provides `posix_spawn`, `posix_spawnp` and `execvp` for that, the functions with which the client and its media
+library start programs.
+
+**A program that inherits the variable anyway** loads the library, which returns at once there: no file, thread,
+output or changed setting. That holds only if the library fits:
+
+- **A program with an older C library than the one the library was built for does not start** ("version
+  `GLIBC_2.38' not found"). Bundles that bring their own C library are such programs.
+- **A program with another C library, such as musl, does not start** ("Error loading shared library" or "symbol
+  not found").
+- A program that cannot open the library, such as one for another processor type, in a sandbox without Lyracord's
+  folder or under an AppArmor profile, prints `ERROR: ld.so: object '...' from LD_PRELOAD cannot be preloaded
+  (...): ignored.` and works.
+- Programs with raised rights and static ones do not load it.
+
+That is left for a program that the client starts through `pidfd_spawnp` or a direct `execve`, which was not seen,
+and for programs that the client's own helpers start. A release built for an old glibc loads into every bundle with
+that version or a newer one, and lets the client start with Lyracord on older systems. It does not help with musl.
+
+`lyracord launch` holds `launch.lock` while its client runs, and follows a client that starts itself again. A
+second start is handed to that client, or refused with exit code 125 during its first ten seconds. Every refusal,
+and every start without Lyracord that the user did not ask for, is also shown as a notification.
+
+The client ends with `_exit`, also after a proper quit, so no exit function of the C library runs in it.
+`liblyracord.so` provides `_exit` itself for its last work.
+
 ## Signing in
 
 Only the user signs in. No script and no agent types credentials, scans the code or clicks in the form.
