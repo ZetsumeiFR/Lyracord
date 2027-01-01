@@ -16,6 +16,8 @@ use lyracord_locate::{Cache, Locator, SharedId};
 use crate::children;
 use crate::client::{self, Client};
 use crate::contain::{contain, silence};
+#[cfg(target_os = "macos")]
+use crate::macos::{self, threads as count_threads};
 use crate::plan::Plan;
 use crate::probe::{NoProbe, Point, Probe};
 use crate::service::{self, Shared};
@@ -105,6 +107,8 @@ fn start(options: &'static Options) -> Option<()> {
     if let Some(library) = &library {
         children::leave_out(library, &client.folder);
     }
+    #[cfg(target_os = "macos")]
+    macos::remember_main_thread();
     let threads = count_threads();
     let running = match ProcessLock::running(&paths.data) {
         // The client itself allows only one as well: this one hands over to the other and ends.
@@ -185,6 +189,7 @@ fn library() -> Option<PathBuf> {
 }
 
 /// `None` where the system does not say.
+#[cfg(target_os = "linux")]
 fn count_threads() -> Option<usize> {
     Some(fs::read_dir("/proc/self/task").ok()?.count())
 }

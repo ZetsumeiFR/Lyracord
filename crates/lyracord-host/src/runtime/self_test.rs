@@ -13,13 +13,16 @@ use serde::Serialize;
 use crate::Probe;
 
 use super::{
-    Block, Frame, frame, is_interface_thread, post, request_frame, run, thread as interface,
+    Block, Frame, NotRun, frame, is_interface_thread, post, request_frame, run, thread as interface,
 };
 
 /// For each half: made by Lyracord and freed by the client's code, and the other way round.
 const VALUES: usize = 5_000;
 const THREADS: usize = 4;
 const CLOSURES: usize = 1_000;
+/// Pieces of work that wait at any time, and how long each takes. Together far less than a user notices.
+const WAITING: usize = 20;
+const PIECE: Duration = Duration::from_millis(1);
 /// Far more than an open client needs.
 const PATIENCE: Duration = Duration::from_secs(30);
 
@@ -49,6 +52,8 @@ pub(crate) struct Report {
     frame: Option<&'static str>,
     /// From the request to the client's next change, in milliseconds.
     frame_ms: Option<u128>,
+    /// Pieces of work that wait until the client ends.
+    waiting: usize,
 }
 
 static REPORT: Mutex<Option<Report>> = Mutex::new(None);
@@ -78,16 +83,27 @@ pub(crate) fn start_when_ready(probe: &dyn Probe) {
     }
     IS_STARTED.store(true, Ordering::Relaxed);
     note(|report| report.state = State::Running);
-    let started = Builder::new().name("lyracord-self-test".into()).spawn(|| {
-        let result = crate::contain::contain(test).unwrap_or_else(|| Err("it panicked".into()));
-        note(|report| match result {
-            Ok(()) => report.state = State::Passed,
-            Err(reason) => {
-                report.state = State::Failed;
-                report.reason = Some(reason);
-            }
+    let keeps_waiting = probe.keeps_work_waiting();
+    let all = move || {
+        test()?;
+        if keeps_waiting {
+            keep_waiting()
+        } else {
+            Ok(())
+        }
+    };
+    let started = Builder::new()
+        .name("lyracord-self-test".into())
+        .spawn(move || {
+            let result = crate::contain::contain(all).unwrap_or_else(|| Err("it panicked".into()));
+            note(|report| match result {
+                Ok(()) => report.state = State::Passed,
+                Err(reason) => {
+                    report.state = State::Failed;
+                    report.reason = Some(reason);
+                }
+            });
         });
-    });
     if started.is_err() {
         note(|report| report.state = State::Failed);
     }
@@ -197,6 +213,22 @@ fn closures() -> Result<(), String> {
     } else {
         Err(format!("{count} of {} ran in order", order.len()))
     }
+}
+
+fn keep_waiting() -> Result<(), String> {
+    for _ in 0..WAITING {
+        wait_again().map_err(|error| failed("waiting work", error))?;
+    }
+    note(|report| report.waiting = WAITING);
+    Ok(())
+}
+
+/// Each piece asks for the next. When the client ends, that is refused, and what waits is dropped.
+fn wait_again() -> Result<(), NotRun> {
+    post(|| {
+        thread::sleep(PIECE);
+        let _ = wait_again();
+    })
 }
 
 fn frames() -> Result<(), String> {

@@ -10,6 +10,15 @@ path = "src/main.rs"
 # The loader's library is also called `lyracord`; both would document into `doc/lyracord/`.
 doc = false
 
+[features]
+# Every switch that only tests need. Never part of a release.
+qa = []
+
+# On macOS, with a stand-in for Discord's build, which only this feature accepts.
+[[test]]
+name = "launch-mac"
+required-features = ["qa"]
+
 [dependencies]
 anyhow = "1"
 clap.workspace = true
@@ -34,6 +43,10 @@ wit-component = "0.264"
 [target.'cfg(target_os = "linux")'.dependencies]
 lyracord-secrets = { path = "../lyracord-secrets" }
 notify-rust = "4"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+lyracord-guard = { path = "../lyracord-guard" }
+lyracord-macos = { path = "../lyracord-macos" }
 
 [dev-dependencies]
 cargo_metadata.workspace = true

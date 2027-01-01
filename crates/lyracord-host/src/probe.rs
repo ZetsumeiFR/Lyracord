@@ -50,6 +50,11 @@ pub trait Probe: Sync {
         false
     }
 
+    /// After that test, always leaves some work waiting for the interface thread, so that the client ends with it.
+    fn keeps_work_waiting(&self) -> bool {
+        false
+    }
+
     /// Goes through the marker and [`Point::Installing`] even for a site that is not ready.
     fn provokes(&self, _site: SiteId) -> bool {
         false

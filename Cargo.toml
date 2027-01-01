@@ -40,8 +40,8 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["compone
 wat = "1"
 
 [workspace.lints.rust]
-# hook, host, loader and image opt out with `#![allow(unsafe_code)]`, and the generated bindings
-# of sdk with the same on their module.
+# hook, host, loader, image and guard-library opt out with `#![allow(unsafe_code)]`, and the generated
+# bindings of sdk, core's questions to macOS and the start of a program in macos with the same on their module.
 unsafe_code = "deny"
 
 [profile.dev]

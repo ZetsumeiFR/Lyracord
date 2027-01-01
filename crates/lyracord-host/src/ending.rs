@@ -46,13 +46,14 @@ pub(crate) fn register() {
         }
         on_exit(leave, std::ptr::null_mut());
     }
-    // SAFETY: as above. The code is not known here; the launcher corrects it.
-    #[cfg(not(target_os = "linux"))]
-    unsafe {
+    #[cfg(target_os = "macos")]
+    {
         extern "C" fn leave() {
             last_work(0);
         }
-        libc::atexit(leave);
+        // SAFETY: as above. The code is not known here; the launcher corrects it.
+        unsafe { libc::atexit(leave) };
+        crate::macos::call_at_end(last_work);
     }
 }
 
@@ -70,23 +71,18 @@ pub(crate) fn work_is_done() {
     STEP.store(DONE, Ordering::Release);
 }
 
-/// What the library puts in the place of the system's `_exit`.
+/// What the library puts in the place of the system's `_exit`. On macOS the guard does that.
+#[cfg(target_os = "linux")]
 pub fn exit_at_once(code: c_int) -> ! {
     last_work(code);
-    #[cfg(target_os = "linux")]
     loop {
         // Not the system's function, which is this one now.
         // SAFETY: ends the process, as the caller asked.
         unsafe { libc::syscall(libc::SYS_exit_group, code) };
     }
-    // SAFETY: as above.
-    #[cfg(not(target_os = "linux"))]
-    unsafe {
-        libc::_exit(code)
-    }
 }
 
-fn last_work(code: c_int) {
+extern "C" fn last_work(code: c_int) {
     if OWNER.get() != Some(&process::id()) {
         return;
     }

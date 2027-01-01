@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::State;
 use crate::files;
+use crate::system::uptime;
 
 const SCHEMA_VERSION: u32 = 1;
 const FILE: &str = "recovery.json";
@@ -31,14 +32,6 @@ const LOCK_RETRY: Duration = Duration::from_millis(1);
 
 /// The launcher writes the end of a client down within a millisecond, unless it has to wait for the lock.
 const END_WAIT: Duration = LOCK_WAIT.saturating_add(Duration::from_secs(1));
-
-/// Which start of the computer this is. Empty where the system does not say: then an end that
-/// nobody saw counts as a kill, not as a power cut.
-pub fn boot_id() -> String {
-    fs::read_to_string("/proc/sys/kernel/random/boot_id")
-        .map(|id| id.trim().to_owned())
-        .unwrap_or_default()
-}
 
 /// The file with the [`State`], in [`Paths::data`](crate::paths::Paths::data).
 #[derive(Clone, Debug)]
@@ -201,17 +194,6 @@ pub fn launched_client(folder: &Path) -> Option<(u32, Duration)> {
     let (pid, started) = text.split_once(' ')?;
     let started = Duration::from_secs(started.parse().ok()?);
     Some((pid.parse().ok()?, uptime().saturating_sub(started)))
-}
-
-/// Since the start of the computer, sleep included. Unlike the clock, nobody sets it back. Zero where the
-/// system does not say.
-fn uptime() -> Duration {
-    let text = fs::read_to_string("/proc/uptime").unwrap_or_default();
-    let seconds = text
-        .split(['.', ' '])
-        .next()
-        .and_then(|text| text.parse().ok());
-    Duration::from_secs(seconds.unwrap_or_default())
 }
 
 impl Drop for ProcessLock {

@@ -6,7 +6,7 @@
 //!   does so with many short sleeps, and `=panic` panics there.
 //! - `STAND_IN_HEALTHY_MS` replaces the thirty seconds, and `STAND_IN_VERSION` the version.
 //! - `STAND_IN_ENDLESS` never finishes loading, in any program.
-//! - `STAND_IN_SELF_TEST` runs the self-test of `runtime`, and `STAND_IN_MISSING=<name>,...` leaves out
+//! - `STAND_IN_SELF_TEST` runs the self-test of `runtime`, `=waiting` leaves work waiting after it, and `STAND_IN_MISSING=<name>,...` leaves out
 //!   what sites share.
 //! - `STAND_IN_BUSY` keeps the engine busy after the first settings, until Lyracord has noticed it.
 //! - `STAND_IN_THREAD` starts another thread first, `STAND_IN_NO_CHILDREN` ignores their end, and
@@ -249,7 +249,12 @@ impl Probe for Switches {
 
     fn tests_runtime(&self) -> bool {
         static IS_ASKED: OnceLock<bool> = OnceLock::new();
-        is_set(&IS_ASKED, "STAND_IN_SELF_TEST")
+        self.keeps_work_waiting() || is_set(&IS_ASKED, "STAND_IN_SELF_TEST")
+    }
+
+    fn keeps_work_waiting(&self) -> bool {
+        static IS_ASKED: OnceLock<bool> = OnceLock::new();
+        *IS_ASKED.get_or_init(|| switch("STAND_IN_SELF_TEST").is_some_and(|how| how == "waiting"))
     }
 
     fn plugins(&self) -> Vec<Box<dyn Plugin>> {

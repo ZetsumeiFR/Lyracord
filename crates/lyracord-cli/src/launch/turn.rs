@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use lyracord_core::paths::Paths;
 use lyracord_core::recovery::{ProcessLock, launched_client};
 
-use super::{Failure, supervise};
+use super::{Failure, start, supervise};
 
 /// Longer than another launcher needs to start the client, or to see that it does not come back.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -22,13 +22,14 @@ pub enum Turn {
 
 /// Waits until it is clear.
 pub fn take(paths: &Paths) -> Result<Turn, Failure> {
-    let store = fs::canonicalize(paths.phoenix()).unwrap_or_default();
+    let managed = fs::canonicalize(start::folder(paths)).unwrap_or_default();
     let started = Instant::now();
     while started.elapsed() < PATIENCE {
         match ProcessLock::launch(&paths.data) {
             Ok(Some(lock)) => {
-                // A client whose launcher was killed.
-                let runs = matches!(ProcessLock::running(&paths.data), Ok(None));
+                // A client whose launcher was killed, or that has none, such as one from the Dock.
+                let runs = matches!(ProcessLock::running(&paths.data), Ok(None))
+                    || start::is_running(paths);
                 return Ok(if runs {
                     Turn::Theirs(Duration::MAX)
                 } else {
@@ -39,7 +40,7 @@ pub fn take(paths: &Paths) -> Result<Turn, Failure> {
             Err(_) => return Ok(Turn::Mine(None)),
         }
         if let Some((pid, age)) = launched_client(&paths.data)
-            && supervise::program(pid).is_some_and(|program| program.starts_with(&store))
+            && supervise::program(pid).is_some_and(|program| program.starts_with(&managed))
         {
             return Ok(Turn::Theirs(age));
         }

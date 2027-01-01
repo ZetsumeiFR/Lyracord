@@ -5,7 +5,7 @@ import { environment, type Folders, lock, makeRunFolders, readPlist, tool, unloc
 import { checkGoAhead, identityOf, useGoAhead } from "./mac-copy-consent.ts";
 import { inCopy, processes, responsibleFor, stop, strangers } from "./mac-copy-processes.ts";
 import { leaks, passwordDialogs, readLogs, realRoots, regularMains, type Roots, summarize, surroundings, verdict } from "./mac-copy-watch.ts";
-import { endWatchdog, startWatchdog, watchdogRuns } from "./mac-copy-watchdog.ts";
+import { endWatchdog, runs, startWatchdog } from "./mac-copy-watchdog.ts";
 import { Refusal, UsageError } from "./mac-lib.ts";
 import { qaPath } from "./mac-output.ts";
 
@@ -86,11 +86,11 @@ export async function session(letter: Letter, copy: Folders, roots: Roots, secon
       const open = pids.length ? tool(["/usr/sbin/lsof", "-n", "-P", "-p", pids.join(","), "-Fn"], [0, 1]).out : "";
       problem = verdict({
         signal,
-        watchdogRuns: watchdogRuns(watchdog),
+        watchdogRuns: runs(watchdog),
         ended: String(child.signalCode ?? child.exitCode ?? ""),
         otherResponsible: responsibleFor(pids).some((pid) => !pids.includes(pid)),
         passwordDialogs: passwordDialogs(list),
-        updaterAtWork: summarize(readLogs(copy), "").updaterAtWork,
+        updaterAtWork: summarize(readLogs(join(copy.run, "data/logs")), "").updaterAtWork,
         forbiddenFiles: leaks(open, roots).length,
         foreignPrograms: strangers(list, copy.app).length,
         regularRestarted: regularMains(list, roots) !== regular,
@@ -109,7 +109,7 @@ export async function session(letter: Letter, copy: Folders, roots: Roots, secon
     }
   }
   const preferences = join(copy.run, "data/device_prefs.json");
-  for (const fact of summarize(readLogs(copy), existsSync(preferences) ? readFileSync(preferences, "utf8") : "").facts) log(fact);
+  for (const fact of summarize(readLogs(join(copy.run, "data/logs")), existsSync(preferences) ? readFileSync(preferences, "utf8") : "").facts) log(fact);
   log(problem ? `STOPPED: ${problem}` : `ran ${seconds} s without a finding`);
   return problem ? 1 : 0;
 }

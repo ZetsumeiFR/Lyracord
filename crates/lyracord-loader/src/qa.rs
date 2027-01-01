@@ -6,7 +6,8 @@
 //! - `LYRACORD_QA_MISSING=<site>,...` treats these sites as missing, and also `allocator`, `interface-thread`
 //!   and `frame`, which sites share.
 //! - `LYRACORD_QA_SELF_TEST=runtime` sends memory and work through the client once its interface runs, and
-//!   writes the result to `status.json`.
+//!   writes the result to `status.json`. `waiting` does the same, and then always leaves some work waiting, for a client
+//!   that ends with it.
 
 use std::sync::OnceLock;
 
@@ -59,7 +60,12 @@ impl Probe for Switches {
     fn tests_runtime(&self) -> bool {
         // Asked again and again, but read only once, before another thread may write the environment.
         static IS_ASKED: OnceLock<bool> = OnceLock::new();
-        *IS_ASKED.get_or_init(|| has(SELF_TEST, "runtime"))
+        *IS_ASKED.get_or_init(|| has(SELF_TEST, "runtime") || self.keeps_work_waiting())
+    }
+
+    fn keeps_work_waiting(&self) -> bool {
+        static IS_ASKED: OnceLock<bool> = OnceLock::new();
+        *IS_ASKED.get_or_init(|| has(SELF_TEST, "waiting"))
     }
 
     fn provokes(&self, site: SiteId) -> bool {

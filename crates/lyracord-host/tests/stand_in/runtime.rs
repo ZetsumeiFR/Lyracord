@@ -52,6 +52,19 @@ fn memory_work_and_frames_reach_the_client() {
 }
 
 #[test]
+fn the_client_can_end_while_work_waits() {
+    let home = Home::new();
+    let mut client = home.start_with(&[("STAND_IN_SELF_TEST", "waiting")]);
+    client.ask("dispatcher", "dispatcher");
+    client.wait_until(&home, |home| has_state(home, "passed"));
+    assert_eq!(home.status()["self_test"]["waiting"], 20);
+    // Its own work still gets its turn between ours.
+    client.ask("typing 1", "typing 20");
+    assert_eq!(client.end("exit 0").code(), Some(0));
+    assert_eq!(home.status()["panics"]["count"], 0);
+}
+
+#[test]
 fn without_the_frame_anchor_the_next_frame_counts() {
     let home = Home::new();
     let switches = [("STAND_IN_SELF_TEST", "1"), ("STAND_IN_MISSING", "frame")];

@@ -227,7 +227,6 @@ fn what_cannot_be_read_is_set_aside_on_request() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
 fn the_age_of_a_client_does_not_depend_on_the_clock() {
     let folder = tempfile::tempdir().unwrap();
     let lock = ProcessLock::launch(folder.path()).unwrap().unwrap();

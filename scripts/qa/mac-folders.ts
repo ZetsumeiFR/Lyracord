@@ -1,5 +1,5 @@
 // Standalone Mac entry point for the runner's output folders, sent together with mac-output.ts.
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { qaPath, readOwned, UnsafePath } from "./mac-output.ts";
@@ -42,6 +42,26 @@ async function sync(todo: string, manifest: string) {
   }
 }
 
+/**
+ * macOS files crashes, permissions and links by these names, so a stand-in under them would leave traces for the real
+ * one: its identifiers, and for a crash the mere name of its program. One file has to have that name in a test, the
+ * one that the store looks for. It is not a program.
+ */
+const IDENTIFIER = /com\.hnc\./i;
+const PROGRAM = /(^|\/)Discord$/;
+const PROGRAM_IN_SOURCE = /((?<!files\/Discord\.app\/Contents\/)MacOS\/|<string>)Discord["'`<]/;
+
+/** No command may use them, and no test. The product has to know them. */
+function refuseRegular(argv: string[]) {
+  const named = argv.some((argument) => IDENTIFIER.test(argument) || PROGRAM.test(argument));
+  const tests = [...new Bun.Glob("crates/*/{tests,examples}/**/*").scanSync({ onlyFiles: true })];
+  const file = named ? undefined : tests.find((path) => {
+    const source = readFileSync(path, "latin1");
+    return IDENTIFIER.test(source) || PROGRAM_IN_SOURCE.test(source);
+  });
+  if (named || file) refuse(`the name of the regular Discord is used in ${file ?? "the command"}`);
+}
+
 function run(todo: string, argv: string[]) {
   const env = {
     ...process.env,
@@ -52,6 +72,7 @@ function run(todo: string, argv: string[]) {
   };
   const path = `${env.CARGO_TARGET_DIR}/debug:${homedir()}/.cargo/bin:${process.env["PATH"]}`;
   process.chdir(qaPath(todo, "directory"));
+  refuseRegular(argv);
   const program = Bun.which(argv[0] ?? "", { PATH: path });
   if (!program) process.exit(127);
   if (!process.execve) throw new Error("execve unavailable");

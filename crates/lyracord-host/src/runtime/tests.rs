@@ -18,9 +18,14 @@ unsafe extern "C" fn allocate(size: usize, align: usize) -> *mut u8 {
     if size > 1 << 30 {
         return std::ptr::null_mut();
     }
+    // As the system does: macOS notices swapped arguments only by an alignment that there cannot be, because it gives a
+    // whole page for 64 bytes with an alignment of 4096.
+    let Ok(layout) = Layout::from_size_align(size, align) else {
+        return std::ptr::null_mut();
+    };
     IN_USE.fetch_add(size, Ordering::Relaxed);
     // SAFETY: as the caller says.
-    unsafe { System.alloc(Layout::from_size_align(size, align).unwrap()) }
+    unsafe { System.alloc(layout) }
 }
 
 unsafe extern "C" fn release(start: *mut u8, size: usize, align: usize) {

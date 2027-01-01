@@ -42,6 +42,10 @@ Exit codes: the remote program's own code for `test` and `exec`; 1 a baseline di
 step; 2 bad usage; 3 refused; 4 an incomplete or unusable baseline; 75 the Mac is busy (load per core above 1, under 15% memory or 10 GiB
 disk free); 124 the remote command passed the 600 s limit and was ended.
 
+The program that runs our commands on the Mac has access keys in its environment. Every script that `mac.ts` starts there, and so
+every command of `test` and `exec` and the copy that `mac-copy.ts` starts, gets a short list of variables instead (`KEPT` in
+`mac-scripts.ts`). `test` and `exec` refuse a command or a test that names an identifier of the regular Discord (`com.hnc.`).
+
 Cargo's registry and build output are in `~/lyracord-qa/cargo-home` and `~/lyracord-qa/target/<todo>`,
 so the first run of a todo downloads and builds everything.
 
@@ -83,7 +87,7 @@ Both actions refuse unless all of this holds:
 - the program path the kernel reports passes the same check as the one from Launch Services;
 - its exact executable matches `LYRACORD_COPY`, either
   `~/lyracord-qa/phoenix/Discord.app/Contents/MacOS/Discord` (default, todo 28) or
-  `~/Library/Application Support/Lyracord/Discord.app/Contents/MacOS/Discord` (todo 12).
+  `~/Library/Application Support/Lyracord/client/Lyracord Phoenix.app/Contents/MacOS/Lyracord Phoenix` (todo 12).
   Quote `~` so it expands on the Mac. Absolute Mac paths work too. These are fixed locations;
   no arbitrary `LYRACORD_HOME`, renamed copies, links below home or multiply linked executables.
   The regular app and profile are independently excluded;
@@ -392,3 +396,147 @@ same way. Helper processes change by themselves and are only counted.
 (settings, caches, logs, local storage). macOS refuses the Doriterm host access to that folder, and
 the script neither asks for the permission nor opens the folder. EQUAL says nothing about it. That a
 Lyracord copy stays out of it has to be shown with `lsof` on the copy.
+
+## A visit
+
+A visit starts the product's own copy while the user is there. `mac-visit.ts` runs on the Mac. Everything of it lies in
+`~/lyracord-qa/visit`, the copy's data included.
+
+**State: prepared, not yet asked for.** The copy's own sandbox now keeps it away from the regular Discord; see
+[macos-copy.md](macos-copy.md#the-sandbox). Ask the user before every visit.
+
+### How a step works
+
+`launch`, `dock`, `handover` and `resign` need a go-ahead value, as `mac-copy.ts start` does: `plan <step> [arguments]` prints it, **then ask
+the user**, then run the step with `--go-ahead <value>`. A value is valid for 30 minutes and for one use. It is bound to the step and its
+arguments, to the launcher, the library, the guard, the compile helper and the stored builds, and to the signature of the copy, which
+is verified first. `stop` never needs one.
+
+`mac.ts exec` ends a command and all it started after 600 seconds. So `launch` leaves the launcher, the copy and a watcher behind
+that belong to no command, and returns when the copy runs.
+
+The watcher looks from before the start, without a pause, and ends the copy when
+
+- a file of the regular Discord, another keychain, or a file of the home that is not in `EXPECTED` (`mac-visit-look.ts`) is open in it;
+- two looks in a row failed: `lsof` did not answer within five seconds, or said nothing about a program of the copy that runs;
+- one of the reasons of `mac-copy.ts` holds (`verdict` in `mac-copy-watch.ts`): the regular Discord started, ended or restarted; `/Applications`,
+  the regular app or the login items changed; macOS counts the copy as part of another program; the copy started a program from outside
+  its folder; a password dialog is open; an updater is at work; the data folder stays empty for 20 seconds; the watchdog is gone;
+- an hour has passed.
+
+**Nobody starts the copy unwatched.** Outside a step its program is not executable, so a click in the Dock starts nothing; macOS may
+say that it cannot be opened. Only the
+watcher allows a start, after its first look, and starts the launcher itself. `dock` starts the watcher alone and waits five minutes for the click. The watchdog
+of `mac-copy.ts` watches the watcher: when either dies, the other locks and ends the copy. A watcher that has not looked for 15 seconds counts as dead, so
+the copy can also end when the Mac wakes up. A watcher that waits for a start ends when the launcher
+has ended, after five minutes, or on `stop`.
+
+Limits: a file that is opened and closed between two looks is not seen (about eight looks a second). When the watcher and the watchdog are killed at the
+same moment, the copy goes on; `status` says so and `stop` ends it.
+
+### What replaces the sandbox of `mac-copy.ts`
+
+The guard sets up a sandbox in every start of the copy. [macos-copy.md](macos-copy.md#the-sandbox) says what it refuses to whom, and what stays open.
+It is smaller than the one of `mac-copy.ts`, because people use the copy. "Watched" means that the copy is ended after the fact.
+
+| The sandbox of `mac-copy.ts` refused | In a visit |
+| --- | --- |
+| Reading and writing the regular profile | **refused** by the copy's sandbox, for the web framework's helpers by Chromium's; also watched |
+| Writing the settings of other applications, reading the regular client's | **refused** |
+| The regular client's keychain record | **refused** by the guard, and to the helpers by the sandbox |
+| `/Applications`, signals to other programs | **refused** |
+| Login items | `HOME` is the copy's own, and the folder is watched. Services for login items are open: answer "No", and look in System Settings afterwards |
+| Reading other files of the home | watched: the user has to be able to attach files |
+| Programs from outside | watched |
+| Apple events | macOS asks before an application is controlled |
+| The regular client's `discord-ipc` sockets | open: a game may show its status in the other client |
+| Links of Discord | the guard refuses, and `after` compares the program for them |
+| Clipboard, notifications between programs, contacts, calendars, disks, installation | open, as for every application; macOS asks for personal data |
+| A double click starts nothing | the same lock |
+
+### The plan
+
+One person at the Mac, one at the terminal (`M` is `bun scripts/qa/mac.ts`, `V` is `bun scripts/qa/mac.ts exec bun scripts/qa/mac-visit.ts`). Hold
+`flock ~/.cache/lyracord/live-mac.lock`. **The Mac is on mains power** (`M exec pmset -g batt` says `AC Power`) and stays awake: `caffeinate -di` runs in
+a terminal window of its own on the Mac until the visit is over (not through `mac.ts exec`, which ends it after 600 seconds). No voice call. Before each `plan`, say what will happen; **only a clear yes counts**.
+
+Preparation, without the user and without a start:
+
+```sh
+M sync 12
+M exec cargo build --release -p lyracord-cli -p lyracord-loader -p lyracord-guard-library --features lyracord-loader/qa
+V prepare release
+M exec cargo run --release -p lyracord-phoenix --example phoenix-store -- fetch osx-arm64 '<home>/lyracord-qa/visit/phoenix'
+M baseline visit
+V before
+V records
+```
+
+| Step | Commands | The user | Good when |
+| --- | --- | --- | --- |
+| 1 First start, without Lyracord | `V plan launch --vanilla`, yes, `V launch --go-ahead <value> --vanilla`, `V status` | looks, touches nothing | sign-in screen 1, signed in 0, nobody's account. Only note whether web helpers run: none is fine here, step 4 decides |
+| 2 The sentence | none; read it out | answers "yes, I understand" | otherwise `V stop`, and the visit is over |
+| 3 Sign-in | `V status`, `V records` | scans the code, solves a captcha | signed in 1; one new record `dev.lyracord.phoenix.<code>.*`, the others as before |
+| 4 Permissions | `V status` | tries microphone and camera in the settings, clicks a web link; opens an activity **made by Discord** from the app launcher, alone in the test channel, and says when the page shows | both work, the link opens the browser; `V status` **while the page is open**: the web helpers run |
+| 5 With Lyracord, and a second start | the user quits; `W plan launch`, yes, `W launch --go-ahead <value>`; `V plan handover`, yes, `V handover --go-ahead <value>`; `V status` after 30 seconds, then once more | quits, later looks at the window and types into the search field | still signed in; the table below; handed over, no window |
+| 6 Quit with waiting work | none | quits while the copy runs | `V status`: launcher ended with 0; no new crash report |
+| 7 New signature, without the frame | `V plan resign`, yes, `V resign --go-ahead <value>`; `X plan launch`, yes, `X launch --go-ahead <value>`; `V status` | tries microphone and camera again | still signed in, macOS asks again; `frame: missing`, self-test passed with `"frame":"next"` |
+| 8 Dock | the user quits; `V plan dock`, yes, `V dock --go-ahead <value>` | clicks the icon after "the copy can be started now" | runs and is watched |
+| 9 End | `V stop`, `V after`, `V records`, `M baseline visit` | quits | `after` lists only files of Lyracord; EQUAL |
+
+`W` and `X` are `V` with the test switches of todo 29: `M exec env LYRACORD_QA_SELF_TEST=waiting bun scripts/qa/mac-visit.ts`, and for `X`
+also `LYRACORD_QA_MISSING=frame`. A value is bound to them.
+
+**The web framework's helpers** (`Discord Helper`, `(GPU)`, `(Renderer)`) are what only the real client can show about the sandbox. The client starts them only for pages
+inside its window, such as activities, and the sign-in does not need them. So step 1 only looks, and step 4 decides:
+
+- a page was opened and they run: the way out of our sandbox works with the real client;
+- a page was opened and none runs, or the page stays empty: it does not work. Go on, because nothing of the regular client depends on it, but pages inside the client are
+  then an open point of todo 12;
+- no page was opened: note "not tested", and go on.
+
+The activity has to be one made by Discord, because others ask for access to the account. If it joins a voice channel, the user leaves that afterwards.
+
+What `status` has to say in step 5 (todo 29, part B):
+
+| Question | Answer in `status` |
+| --- | --- |
+| Do the three parts work | `allocator`, `interface-thread` and `frame` active; self-test `passed`, `values` 10000, `closures` 1000, `frame` asked |
+| Does the allocator give what was asked for (`malloc_size`) | `allocator: active`: the library compares three blocks at every start, one of them with an alignment of 64, and otherwise names the reason |
+| Does the hook engine accept `queue_effect` in the signed copy | `frame: active`; otherwise the reason of the engine |
+| Is the client well | `healthy: yes` after 30 seconds, 0 panics |
+| Quit with work waiting | `"waiting":20` before, then step 6 |
+| Does the picture change after a refresh | `frame_ms` shows that the client drew everything again. Nothing looks different, because nothing of Lyracord changes a color yet: todo 17 sees it first. The user says whether the window stays whole |
+
+A crash inside the client sends Discord a report of its own, as every crash of the client does.
+
+The sentence of step 2: "Any program that you run can read the sign-in of this copy without a question from macOS. For your regular Discord
+macOS would ask first. Is that all right for you?"
+
+What the user answers:
+
+| Question of macOS or of the client | Answer |
+| --- | --- |
+| microphone, camera, for "Lyracord Phoenix" | Allow |
+| the same for any other name | Don't Allow, and stop |
+| keychain, "confidential information", a password | Deny or Cancel, and stop |
+| data of other applications | Don't Allow. Tell us: the sandbox should have refused it before macOS asks |
+| "Move to Applications" | No |
+| open at login, be the program for Discord links, control another application | No |
+| keystrokes, screen recording, notifications, local network | No is right; nothing of the visit needs them |
+
+**If the watcher ends the copy**, the visit is over, also when the file it names is harmless, such as one that macOS opens in every application. Thank the user and
+let them go: nobody waits while a list is changed. Look at the file afterwards, add it to `EXPECTED` with its reason, and ask for a new visit.
+
+Stop at once (`V stop`) when one of the answers above says so, an account shows before the sign-in, the regular Discord changes, closes or
+comes to the front, a window says "was not started", `status` ends with 1, or `baseline` is not EQUAL.
+
+**The user alone** ends everything by quitting "Lyracord Phoenix" (Command-Q; if it hangs, Option-Command-Esc, "Lyracord Phoenix", Force
+Quit). Within seconds the watcher ends and locks the copy; nothing of it runs or can be started after that. Logging out ends it too. Nothing
+depends on the connection to the other person.
+
+**Afterwards** the copy stays signed in, locked, in `~/lyracord-qa/visit`. To remove the sign-in: in the regular Discord, Settings, Devices, log out
+the one named like this visit. The folder, its keychain record and the files named in
+[macos-copy.md](macos-copy.md#what-the-copy-leaves-outside-its-folders) are removed only after the user said so.
+
+The tests of `launch-mac` rehearse every step with a stand-in, except `prepare`, `records` and what only the real client does.

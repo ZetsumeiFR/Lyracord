@@ -57,11 +57,16 @@ fn main() -> ExitCode {
 
 /// Prints an error with everything that led to it.
 fn report(error: &dyn Error) {
+    eprintln!("error: {}", explained(error));
+}
+
+/// An error with everything that led to it.
+fn explained(error: &dyn Error) -> String {
     let mut text = error.to_string();
     let mut source = error.source();
     while let Some(cause) = source {
         text = format!("{text}: {cause}");
         source = cause.source();
     }
-    eprintln!("error: {text}");
+    text
 }

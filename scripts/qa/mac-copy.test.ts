@@ -143,14 +143,17 @@ describe("log summary", () => {
 
 test("no crate of the product uses the macOS functions that are not public", async () => {
   const repo = join(import.meta.dir, "../..");
-  const privateName = /responsibility_(spawnattrs|get_pid)|sandbox_(check|init)/;
-  const using = async (folder: string) => {
+  // `sandbox_init` alone is in Apple's header. The copy's guard uses it, and nothing else does.
+  const privateName = /responsibility_(spawnattrs|get_pid)|sandbox_(check|extension|compile|apply|init_)/;
+  const using = async (folder: string, name = privateName) => {
     const files = (await Bun.$`git -C ${repo} ls-files -z --cached --others --exclude-standard ${folder}`.quiet().text()).split("\0").filter(Boolean);
     expect(files.length).toBeGreaterThan(0);
     const texts = await Promise.all(files.map(async (file) => [file, await Bun.file(join(repo, file)).text()] as const));
-    return texts.filter(([, text]) => privateName.test(text)).map(([file]) => file);
+    return texts.filter(([, text]) => name.test(text)).map(([file]) => file);
   };
-  expect(await using("crates")).toEqual([]);
+  // A program of the tests, to see what the sandbox does.
+  expect(await using("crates")).toEqual(["crates/lyracord-macos/tests/mac/probe.h"]);
+  expect(await using("crates", /sandbox_init/)).toEqual(["crates/lyracord-guard-library/src/apart.rs", "crates/lyracord-macos/tests/mac/probe.m"]);
   // The same search finds them where they belong, so an empty result above means something.
   expect(await using("scripts/qa")).toContain("scripts/qa/mac-starter.c");
 });

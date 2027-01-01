@@ -1,5 +1,5 @@
 // Builds the managed Phoenix copy: official package, own identity, ad hoc signature. Runs on the Mac.
-import { chmodSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import { Readable } from "node:stream";
@@ -21,8 +21,8 @@ export const NEVER_OPENED = "99.0";
 const UNWANTED_KEYS = ["CFBundleURLTypes", "CFBundleDocumentTypes", "NSServices", "NSUserActivityTypes", "CoreSpotlightContinuation"];
 const UNWANTED_FILES = ["Contents/embedded.provisionprofile", "Contents/CodeResources", "Contents/Resources/Metadata.appintents"];
 
-export function tool(argv: string[], accepted: readonly number[] = [0]) {
-  const result = Bun.spawnSync(argv, { stdin: "ignore", timeout: 300_000 });
+export function tool(argv: string[], accepted: readonly number[] = [0], timeout = 300_000) {
+  const result = Bun.spawnSync(argv, { stdin: "ignore", timeout });
   const output = { code: result.exitCode ?? -1, out: result.stdout.toString(), err: result.stderr.toString() };
   if (!accepted.includes(output.code)) throw new Error(`${basename(argv[0] ?? "")} exit ${output.code}: ${output.err.trim()}`);
   return output;
@@ -155,8 +155,9 @@ export const environment = ({ run }: Pick<Folders, "run">) => ({
 });
 
 /** Outside a session nobody can start the copy by accident: its program is not executable. */
-export const lock = ({ main }: Folders) => chmodSync(main, 0o600);
-export const unlock = ({ main }: Folders) => chmodSync(main, 0o700);
+export const lock = ({ main }: Pick<Folders, "main">) => chmodIfThere(main, 0o600);
+export const unlock = ({ main }: Pick<Folders, "main">) => chmodIfThere(main, 0o700);
+const chmodIfThere = (path: string, mode: number) => existsSync(path) && chmodSync(path, mode);
 
 export function makeRunFolders({ name }: Folders) {
   for (const part of ["home", "tmp", "data"]) qaPath(`${name}/run/${part}`, "ensure");
@@ -275,6 +276,6 @@ export function inspectSignature({ app }: Folders): string {
   return version === NEVER_OPENED ? "" : "the copy could be opened by a double click: prepare it again";
 }
 
-export const cdHash = ({ app }: Folders) => /^CDHash=([\da-f]{40})$/m.exec(tool(["/usr/bin/codesign", "-dv", "--verbose=4", app]).err)?.[1] ?? "";
+export const cdHash = ({ app }: Pick<Folders, "app">) => /^CDHash=([\da-f]{40})$/m.exec(tool(["/usr/bin/codesign", "-dv", "--verbose=4", app]).err)?.[1] ?? "";
 export const isRegistered = (app: string) => registrations(tool([LSREGISTER, "-dump"]).out, app).some((record) => record.includes(app));
 export const unregister = (app: string) => tool([LSREGISTER, "-u", app]);

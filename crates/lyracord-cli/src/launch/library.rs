@@ -1,9 +1,8 @@
 //! The library that the client gets, and how.
 
-use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
@@ -16,8 +15,26 @@ use thiserror::Error;
 
 use crate::links;
 
-const LIBRARY: &str = "liblyracord.so";
-const PRELOAD: &str = "LD_PRELOAD";
+#[cfg(target_os = "linux")]
+mod system {
+    pub const LIBRARY: &str = "liblyracord.so";
+    /// Where the system's loader finds more libraries for a program.
+    pub const PRELOAD: &str = "LD_PRELOAD";
+    /// It splits the variable at a space and a colon and replaces names after a dollar sign.
+    pub const SPECIAL: &[u8] = b" :$";
+    pub const NAMES: &str = "a space, a colon or a dollar sign";
+}
+#[cfg(target_os = "macos")]
+mod system {
+    pub const LIBRARY: &str = "liblyracord.dylib";
+    /// Only for trying the library out. The client gets it from the guard in its copy.
+    pub const PRELOAD: &str = "DYLD_INSERT_LIBRARIES";
+    pub const SPECIAL: &[u8] = b":";
+    pub const NAMES: &str = "a colon";
+}
+pub use system::{LIBRARY, PRELOAD};
+use system::{NAMES, SPECIAL};
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// How long a program may take to start with the library. It takes a few milliseconds.
@@ -29,7 +46,7 @@ const LOOK_AGAIN: Duration = Duration::from_millis(1);
 pub enum Unusable {
     #[error("{LIBRARY} is missing next to the program `lyracord`")]
     Missing,
-    #[error("the path {} holds a space, a colon or a dollar sign, and there is no folder for a link to it", .0.display())]
+    #[error("the path {} holds {NAMES}, and there is no folder for a link to it", .0.display())]
     Path(PathBuf),
     #[error("no program starts with it: {0}")]
     Refused(String),
@@ -46,24 +63,24 @@ pub enum Unusable {
 /// The library of this installation under a path that the client can load it from, tried out: whatever is
 /// wrong with it must stop this process and not the client.
 pub fn find() -> Result<PathBuf, Unusable> {
-    let library = reachable(installed().ok_or(Unusable::Missing)?)?;
+    let library = reachable(installed(LIBRARY).ok_or(Unusable::Missing)?)?;
     try_out(&library)?;
     check_build(&library)?;
     Ok(library)
 }
 
 /// In `lib` beside the folder of this program, or in the same folder after a build with cargo.
-fn installed() -> Option<PathBuf> {
+pub fn installed(name: &str) -> Option<PathBuf> {
     let program = std::env::current_exe().and_then(fs::canonicalize).ok()?;
     let folder = program.parent()?;
-    [folder.join("../lib").join(LIBRARY), folder.join(LIBRARY)]
+    [folder.join("../lib").join(name), folder.join(name)]
         .into_iter()
         .find_map(|path| fs::canonicalize(path).ok())
 }
 
-/// The system's loader splits the variable at a space and a colon and replaces names after a dollar sign.
+/// Whether the variable can hold the path.
 fn is_plain(path: &Path) -> bool {
-    let is_special = |byte: &u8| matches!(byte, b' ' | b':' | b'$');
+    let is_special = |byte: &u8| SPECIAL.contains(byte);
     !path.as_os_str().as_bytes().iter().any(is_special)
 }
 
@@ -157,51 +174,4 @@ fn check_build(library: &Path) -> Result<(), Unusable> {
     } else {
         Unusable::OtherVersion(version.to_owned())
     })
-}
-
-/// What the client loads before its own code.
-pub struct Preload {
-    library: Option<PathBuf>,
-    others: Option<OsString>,
-}
-
-impl Preload {
-    /// What the user loads into every program. Started from a program that the client has opened, this
-    /// process has a library of Lyracord in its own list; the client gets that only from [`add`](Self::add).
-    pub fn inherited() -> Self {
-        let list = std::env::var_os(PRELOAD).unwrap_or_default();
-        Self::new(&list)
-    }
-
-    pub(super) fn new(list: &OsStr) -> Self {
-        // The system's loader splits at both.
-        let entries = list.as_bytes().split(|byte| matches!(byte, b':' | b' '));
-        let is_other = |entry: &&[u8]| {
-            let name = Path::new(OsStr::from_bytes(entry)).file_name();
-            !entry.is_empty() && name != Some(OsStr::new(LIBRARY))
-        };
-        let others: Vec<_> = entries.filter(is_other).collect();
-        Self {
-            library: None,
-            others: (!others.is_empty()).then(|| OsString::from_vec(others.join(&b':'))),
-        }
-    }
-
-    pub fn add(&mut self, library: PathBuf) {
-        self.library = Some(library);
-    }
-
-    /// Lyracord's library first.
-    pub(super) fn list(&self) -> Option<OsString> {
-        let library = self.library.as_deref().map(Path::as_os_str);
-        let entries: Vec<_> = library.into_iter().chain(self.others.as_deref()).collect();
-        (!entries.is_empty()).then(|| entries.join(OsStr::new(":")))
-    }
-
-    pub fn give_to(&self, command: &mut Command) {
-        match self.list() {
-            Some(list) => command.env(PRELOAD, list),
-            None => command.env_remove(PRELOAD),
-        };
-    }
 }
