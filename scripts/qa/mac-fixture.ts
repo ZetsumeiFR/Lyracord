@@ -9,7 +9,7 @@ export const KEYCHAIN_SERVICES = ["discord Safe Storage", "com.discord.libdiscor
 const SDK = `
 import { appendFileSync, existsSync, linkSync, unlinkSync } from "node:fs";
 const home = process.env.HOME;
-const local = (text) => text === "/usr/bin/osascript" ? home + "/bin/osascript" : text === "/Applications/Discord.app" ? home + text : text;
+const local = (text) => text === "/Applications/Discord.app" ? home + text : text.replaceAll("/usr/bin/osascript", home + "/bin/osascript");
 export const connect = () => ({
   [Symbol.asyncDispose]: async () => {},
   machines: { get: async () => ({

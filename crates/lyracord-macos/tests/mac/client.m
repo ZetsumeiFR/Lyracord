@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <Security/Security.h>
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 
@@ -83,6 +84,21 @@ static void attacks(void) {
   say("old-search", SecKeychainSearchCreateFromAttributes(NULL, kSecGenericPasswordItemClass, NULL, &search));
 }
 
+// For a library that hooks them. Eight instructions each.
+__attribute__((naked, noinline, used, visibility("default"))) long long lyracord_app_compute(long long x) {
+  __asm__("mov x1, x0\n add x0, x1, #1\n nop\n nop\n nop\n nop\n nop\n ret");
+}
+__attribute__((naked, noinline, used, visibility("default"))) long long lyracord_app_second(long long x) {
+  __asm__("mov x1, x0\n add x0, x1, #2\n nop\n nop\n nop\n nop\n nop\n ret");
+}
+// What the kernel holds against the program: its signature is valid, and it runs hardened.
+int csops(pid_t pid, unsigned int operation, void *flags, size_t size);
+static void hooks(void) {
+  uint32_t flags = 0;
+  csops(getpid(), 0, &flags, sizeof flags);
+  printf("hooks %lld %lld valid %d hardened %d\n", lyracord_app_compute(5), lyracord_app_second(5), flags & 1, (flags >> 16) & 1);
+}
+
 static void show(const char *name) { const char *value = getenv(name); printf("%s=%s\n", name, value ? value : "(none)"); }
 
 static void variables(void) {
@@ -110,6 +126,7 @@ int main(int count, char **arguments) {
       if ([step isEqual:@"forms"]) forms();
       if ([step isEqual:@"attacks"]) attacks();
       if ([step isEqual:@"variables"]) variables();
+      if ([step isEqual:@"hooks"]) hooks();
       if ([step isEqual:@"read"]) read_it("read", with(request(REGULAR), @{KEY(kSecReturnData): @YES}));
       if ([step isEqual:@"delete"]) say("delete", delete((__bridge CFDictionaryRef)request(REGULAR)));
       if ([step isEqual:@"dlsym"]) {
@@ -127,6 +144,15 @@ int main(int count, char **arguments) {
           run(kind.UTF8String, foreign, (char *const[]){"foreign", NULL});
         }
       }
+      // For a visit: a helper that stays, and a file that stays open.
+      if ([step isEqual:@"helper"]) {
+        NSString *helper = [NSBundle.mainBundle.bundlePath stringByAppendingString:@"/Contents/Frameworks/Standin Helper.app/Contents/MacOS/Standin Helper"];
+        pid_t pid = 0;
+        posix_spawn(&pid, helper.UTF8String, NULL, NULL, (char *const[]){"helper", "stay", NULL}, environ);
+      }
+      if ([step isEqual:@"open"]) open(arguments[++i], O_RDONLY);
+      if ([step isEqual:@"foreign"]) { pid_t pid = 0; posix_spawn(&pid, "/bin/sleep", NULL, NULL, (char *const[]){"sleep", "20", NULL}, environ); }
+      if ([step isEqual:@"data"]) [@"" writeToFile:[@(getenv("LIBDISCORD_DATA_DIR")) stringByAppendingString:@"/file"] atomically:NO encoding:NSUTF8StringEncoding error:NULL];
       if ([step isEqual:@"links"]) {
         [NSWorkspace.sharedWorkspace setDefaultApplicationAtURL:NSBundle.mainBundle.bundleURL toOpenURLsWithScheme:@"lyracord-invented" completionHandler:^(NSError *error) {
           printf("links %s %d\n", error.domain.UTF8String, (int)error.code);

@@ -26,13 +26,13 @@ pub enum CopyError {
     #[error("the copy cannot be signed")]
     Sign(#[source] ToolError),
     #[error(
-        "the copy of Discord in {} was changed. Delete that folder, and the next start makes a new one",
+        "the copy of Discord in {} was changed. Quit Discord first, then delete that folder, and the next start makes a new one",
         .folder.display()
     )]
     Changed { folder: PathBuf, source: ToolError },
     #[error(
-        "the program of the copy in {} was replaced, linked or made read-only. Delete that folder, and the next \
-         start makes a new one",
+        "the program of the copy in {} was replaced, linked or made read-only. Quit Discord first, then \
+         delete that folder, and the next start makes a new one",
         .0.display()
     )]
     Replaced(PathBuf),

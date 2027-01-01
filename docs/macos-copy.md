@@ -48,6 +48,13 @@ Only `getenv` is answered. `NSHomeDirectory`, `NSSearchPathForDirectoriesInDomai
 user's real home. The client imports the first, its web framework both, so open files have to be watched at the first
 real start.
 
+### Hooks in the signed copy
+
+The copy is hardened: macOS checks its code pages and limits memory for new code. Its entitlement `allow-unsigned-executable-memory`
+makes hooks possible; the real client does not have it, and no other program of the copy gets it. Proven with a stand-in that has the real client's
+entitlements: two functions of its program hooked before its start, each with a region of its own, the originals called, the signature
+still valid to the kernel (`two_hooks_work_in_the_signed_copy`).
+
 ## Names
 
 The copy's program is called `Lyracord Phoenix`, because macOS files crashes under the name of the program file, and the
@@ -71,16 +78,24 @@ The copy is made again when the build, the sources of the guard or the data fold
 | First start | Discord asks for a sign-in. macOS asks for the microphone, the camera and so on when they are first used, in the name "Lyracord Phoenix". |
 | New Discord build, so every two weeks at most | The sign-in stays. The permissions are asked for again, because the signature is new. |
 | The keychain was locked during that start, or the hand-over failed | One more sign-in, and a notice that says so. |
-| The copy was changed | `lyracord launch` refuses, with the words of `codesign`. Deleting the folder `client` makes a new one. |
+| The copy was changed | `lyracord launch` refuses, with the words of `codesign`. Quit Discord, then delete the folder `client`: the next start makes a new one. A client whose folder was deleted under it is not seen by `launch`. |
 
 No dialog for the password of the keychain belongs to this. macOS shows one when a program wants a record that another
 program made; no copy does that.
 
-Any program of the same user can read this copy's sign-in. It can lead `client/library` to a library of its own, which
-then runs inside the copy, or start the copy's program with `LYRACORD_TASK=give`, which passes the records on. The
-second opens nothing that the first does not, and the old copy could not tell the new one from anybody else: without a
-certificate from Apple both are only programs of this user. The same is true on Linux. The regular client's sign-in
-stays out of reach on both ways.
+### Who can read the sign-in
+
+**Any program that you run can read the sign-in of this copy without a question from macOS. For your regular Discord macOS
+would ask first.** Your regular Discord's sign-in stays out of reach of the copy and of Lyracord.
+
+There are two ways. A program can lead `client/library` to a library of its own, which then runs inside the copy. Or it
+starts the copy's program with `LYRACORD_TASK=give`, which is how a new copy gets the sign-in of the old one. Both were
+measured with the copy's signature.
+
+No small change closes that. Closing only one way leaves the other. Closing both takes a guard that loads only a library signed
+by this project, and an old copy that recognises the new one. macOS tells such programs apart by a certificate from Apple, which
+costs money every year and which Lyracord does not have. Without one, the new copy is to macOS just another program of the same
+user. On Linux every program of the user can read the sign-in as well.
 
 ## What the copy leaves outside its folders
 

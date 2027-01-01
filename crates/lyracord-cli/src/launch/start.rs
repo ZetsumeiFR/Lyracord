@@ -82,15 +82,17 @@ impl Starter {
         Ok((program, client))
     }
 
-    /// Hands the arguments over to the client that runs. Should that one be ending just now, this one stays.
+    /// Hands the arguments over to the client that runs, and returns the exit code. Should that one be ending just now,
+    /// this one stays.
     pub fn start_again(
         &self,
         paths: &Paths,
         build: &Build,
         arguments: &[OsString],
         library: Option<&Path>,
-    ) -> Result<(PathBuf, Client), Failure> {
-        self.start(paths, build, arguments, library)
+    ) -> Result<u8, Failure> {
+        let (_, client) = self.start(paths, build, arguments, library)?;
+        Ok(client.wait().map_err(Failure::Start)?.code())
     }
 }
 

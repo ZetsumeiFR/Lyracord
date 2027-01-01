@@ -2,6 +2,9 @@
 import { dlopen, ptr } from "bun:ffi";
 import { type Folders, tool } from "./mac-copy-bundle.ts";
 
+/** Whoever watches a copy must not wait for a tool that hangs: it then fails, and the copy is ended. */
+const QUICK_MS = 10_000;
+
 export type Process = { readonly pid: number; readonly parent: number; readonly path: string };
 
 /** The process whose name and permissions macOS uses when `pid` needs one. This function is not public: tests only. */
@@ -23,7 +26,7 @@ export function processes(): Process[] {
   });
   try {
     const buffer = Buffer.alloc(4096);
-    return tool(["/bin/ps", "-axo", "pid=,ppid="]).out.trim().split("\n").flatMap((line) => {
+    return tool(["/bin/ps", "-axo", "pid=,ppid="], [0], QUICK_MS).out.trim().split("\n").flatMap((line) => {
       const [pid = 0, parent = 0] = line.trim().split(/\s+/).map(Number);
       const length = symbols.proc_pidpath(pid, ptr(buffer), buffer.length);
       return length > 0 ? [{ pid, parent, path: buffer.toString("utf8", 0, length) }] : [];
@@ -41,8 +44,16 @@ export function strangers(list: readonly Process[], app: string): Process[] {
   return list.filter(({ parent, path }) => own.has(parent) && !path.startsWith(`${app}/`));
 }
 
+/**
+ * Starts a program that outlives this one. The shell ends at once. What it leaves behind has a session of its own and is
+ * nobody's child, so a signal to this script, its group or its process tree does not reach it.
+ */
+export function leaveRunning(log: string, argv: readonly string[], env: NodeJS.ProcessEnv = process.env): void {
+  Bun.spawn(["/bin/sh", "-c", '"$@" </dev/null >>"$0" 2>&1 &', log, ...argv], { detached: true, env, stdio: ["ignore", "ignore", "ignore"] });
+}
+
 /** When a process started, or nothing when it has ended. Tells a process from a later one with the same number. */
-export const startedAt = (pid: number) => tool(["/usr/bin/env", "LC_ALL=C", "/bin/ps", "-o", "lstart=", "-p", String(pid)], [0, 1]).out.trim();
+export const startedAt = (pid: number) => tool(["/usr/bin/env", "LC_ALL=C", "/bin/ps", "-o", "lstart=", "-p", String(pid)], [0, 1], QUICK_MS).out.trim();
 
 /** TERM, then KILL for what is left after ten seconds. Only programs inside the copy, checked right before each signal. */
 export async function stop({ app }: Pick<Folders, "app">, log: (line: string) => void): Promise<number> {

@@ -7,7 +7,7 @@ mod support;
 
 use std::ffi::OsString;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use lyracord_core::copy::PROGRAM;
@@ -311,6 +311,66 @@ fn a_library_that_cannot_be_loaded_leaves_the_client_alone() {
     }
 }
 
+/// The copy is hardened, and the kernel watches its code pages. Its entitlements have to allow more than one region for
+/// new code, and a change of the program's own code.
+#[test]
+fn two_hooks_work_in_the_signed_copy() {
+    let place = Place::new();
+    let copy = place.ready("1").unwrap();
+    let signature = Command::new("/usr/bin/codesign")
+        .args(["--display", "--verbose=4", "--entitlements", "-", "--xml"])
+        .arg(&copy.program)
+        .output()
+        .unwrap();
+    let flags = String::from_utf8_lossy(&signature.stderr).into_owned();
+    assert!(flags.contains("flags=0x10002(adhoc,runtime)"), "{flags}");
+    let allowed = String::from_utf8(signature.stdout).unwrap();
+    // As the copy of the real client: what that had, and two for Lyracord.
+    assert_eq!(allowed.matches("<key>").count(), 5, "{allowed}");
+    for name in [
+        "allow-unsigned-executable-memory",
+        "disable-library-validation",
+    ] {
+        assert!(allowed.contains(name), "{allowed}");
+    }
+
+    assert_eq!(
+        place.lines(&copy, &["hooks"]),
+        ["hooks 6 7 valid 1 hardened 1"]
+    );
+    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hooks");
+    succeed(
+        Command::new(env!("CARGO"))
+            .args([
+                "build",
+                "--quiet",
+                "--package",
+                "lyracord-hook",
+                "--example",
+                "inject",
+                "--target-dir",
+            ])
+            .arg(&target)
+            .current_dir(env!("CARGO_MANIFEST_DIR")),
+    );
+    let library = target.join("debug/examples/libinject.dylib");
+    std::os::unix::fs::symlink(library, place.paths.copy_library()).unwrap();
+    let output = Command::new(&copy.program)
+        .args(["hooks", "hooks"])
+        .env(BACKGROUND, "1")
+        .env("LYRACORD_HOOK_LEN", "32")
+        .output()
+        .unwrap();
+    let errors = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(7), "{errors}");
+    let line = "hooks 1006 2007 valid 1 hardened 1\n";
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        line.repeat(2),
+        "{errors}"
+    );
+}
+
 #[test]
 fn macos_starts_the_copy_and_the_kernel_tells_how_it_ended() {
     // No test takes the keyboard away. Only this test starts something in this way.
@@ -321,7 +381,11 @@ fn macos_starts_the_copy_and_the_kernel_tells_how_it_ended() {
     }
     let place = Place::new();
     let copy = place.ready("1").unwrap();
-    let start = |how: &str| open(&copy.app, &[OsString::from("app"), how.into()]).unwrap();
+    let start = |how: &str| {
+        open(&copy.app, &[OsString::from("app"), how.into()])
+            .unwrap()
+            .unwrap()
+    };
     for (how, status) in [("0", 0), ("3", 3 << 8), ("signal15", 15), ("signal9", 9)] {
         let pid = start(how);
         assert_eq!(Watch::new(pid).unwrap().wait().unwrap(), status, "{how}");

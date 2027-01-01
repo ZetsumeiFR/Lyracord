@@ -27,6 +27,9 @@ pub struct Built {
     pub guard: PathBuf,
 }
 
+/// What the real client's program is allowed, as far as no certificate is needed (read in 2.0.102170).
+const ENTITLEMENTS: [&str; 3] = ["device.audio-input", "device.camera", "network.client"];
+
 pub fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
@@ -104,11 +107,25 @@ pub fn stand_in(folder: &Path, version: &str) -> PathBuf {
     }
     fs::create_dir(app.join("Contents/Resources")).unwrap();
     fs::write(app.join("Contents/Resources/version"), version).unwrap();
+    let entitled = ENTITLEMENTS.map(|name| format!("<key>com.apple.security.{name}</key><true/>"));
+    let entitlements = folder.join("entitlements.plist");
+    let text = format!(
+        "<plist version=\"1.0\"><dict>{}</dict></plist>",
+        entitled.concat()
+    );
+    fs::write(&entitlements, text).unwrap();
     for bundle in [&helper, &app] {
         succeed(
             Command::new("/usr/bin/codesign")
-                .args(["--force", "--sign", "-", "--options", "runtime"])
-                .arg(bundle),
+                .args([
+                    "--force",
+                    "--sign",
+                    "-",
+                    "--options",
+                    "runtime",
+                    "--entitlements",
+                ])
+                .args([&entitlements, bundle]),
         );
     }
     app

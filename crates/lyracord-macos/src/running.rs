@@ -29,11 +29,12 @@ fn text(text: &std::ffi::OsStr) -> io::Result<objc2::rc::Retained<NSString>> {
         .ok_or_else(|| ErrorKind::InvalidInput.into())
 }
 
-/// Starts another instance of the application and returns its process id. It gets the environment of this process.
+/// Starts another instance of the application and returns its process id, or `None` when it ended before macOS knew it.
+/// It gets the environment of this process.
 ///
 /// # Errors
-/// When macOS does not start it, or it ended before macOS knew it.
-pub fn open(app: &Path, arguments: &[OsString]) -> io::Result<u32> {
+/// When macOS does not start it.
+pub fn open(app: &Path, arguments: &[OsString]) -> io::Result<Option<u32>> {
     let url = NSURL::fileURLWithPath(&*text(app.as_os_str())?);
     let arguments = arguments.iter().map(|argument| text(argument));
     let arguments = NSArray::from_retained_slice(&arguments.collect::<io::Result<Vec<_>>>()?);
@@ -65,10 +66,7 @@ pub fn open(app: &Path, arguments: &[OsString]) -> io::Result<u32> {
         Some(&completed),
     );
     match answered.recv_timeout(PATIENCE) {
-        Ok(Ok(pid)) => u32::try_from(pid)
-            .ok()
-            .filter(|pid| *pid > 0)
-            .ok_or_else(|| io::Error::other("it ended at once")),
+        Ok(Ok(pid)) => Ok(u32::try_from(pid).ok().filter(|pid| *pid > 0)),
         Ok(Err(reason)) => Err(io::Error::other(reason)),
         Err(_) => Err(ErrorKind::TimedOut.into()),
     }

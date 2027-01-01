@@ -193,7 +193,7 @@ The cargo feature `qa` adds switches, each given as `NAME=value` to `run`:
 | `LYRACORD_QA_ABORT=marked` | Aborts right after the marker was written, without a named site. |
 | `LYRACORD_QA_ABORT=<site>` | Aborts while this site is being installed, also when it is not ready. |
 | `LYRACORD_QA_MISSING=<site>,...` | Treats these sites as missing. Also takes `allocator`, `interface-thread` and `frame`, which sites share. |
-| `LYRACORD_QA_SELF_TEST=runtime` | Sends 10,000 blocks of memory through the client's allocator and 1,000 pieces of work through its interface thread, and asks for a frame. `self_test` in `status.json` has the result. It uses nothing of the user's. |
+| `LYRACORD_QA_SELF_TEST=runtime` | Sends 10,000 blocks of memory through the client's allocator and 1,000 pieces of work through its interface thread, and asks for a frame. `self_test` in `status.json` has the result. It uses nothing of the user's. `=waiting` does the same, and then always leaves 20 pieces of work waiting, for a client that is ended with them. |
 
 **Crash the real client only with `LYRACORD_QA_ABORT`.** It ends the client before its own code runs, so its
 crash reporter does not exist yet and nothing is sent to Discord: checked on 2027-01-01, the client's

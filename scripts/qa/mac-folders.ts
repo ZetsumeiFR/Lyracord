@@ -42,15 +42,24 @@ async function sync(todo: string, manifest: string) {
   }
 }
 
-/** macOS files crashes, permissions and links by these names, so a stand-in under them would leave traces for the real one. */
-const REGULAR = /com\.hnc\./i;
+/**
+ * macOS files crashes, permissions and links by these names, so a stand-in under them would leave traces for the real
+ * one: its identifiers, and for a crash the mere name of its program. One file has to have that name in a test, the
+ * one that the store looks for. It is not a program.
+ */
+const IDENTIFIER = /com\.hnc\./i;
+const PROGRAM = /(^|\/)Discord$/;
+const PROGRAM_IN_SOURCE = /((?<!files\/Discord\.app\/Contents\/)MacOS\/|<string>)Discord["'`<]/;
 
-/** No command may name the identifiers of the regular Discord, and no test may use them. The product has to know them. */
+/** No command may use them, and no test. The product has to know them. */
 function refuseRegular(argv: string[]) {
-  const named = argv.some((argument) => REGULAR.test(argument));
+  const named = argv.some((argument) => IDENTIFIER.test(argument) || PROGRAM.test(argument));
   const tests = [...new Bun.Glob("crates/*/{tests,examples}/**/*").scanSync({ onlyFiles: true })];
-  const file = named ? undefined : tests.find((path) => REGULAR.test(readFileSync(path, "latin1")));
-  if (named || file) refuse(`the identifier of the regular Discord is used in ${file ?? "the command"}`);
+  const file = named ? undefined : tests.find((path) => {
+    const source = readFileSync(path, "latin1");
+    return IDENTIFIER.test(source) || PROGRAM_IN_SOURCE.test(source);
+  });
+  if (named || file) refuse(`the name of the regular Discord is used in ${file ?? "the command"}`);
 }
 
 function run(todo: string, argv: string[]) {

@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use lyracord_macos::{Watch, open, running};
+use rustix::io::Errno;
 use rustix::process::Pid;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::Signals;
@@ -27,15 +28,22 @@ pub struct Client {
 }
 
 /// Starts the client. From then on a request to end goes to the client, and this process stays to see
-/// what comes of it.
-pub fn start(app: &Path, arguments: &[OsString]) -> io::Result<Client> {
+/// what comes of it. `None` when it has ended already.
+pub fn start(app: &Path, arguments: &[OsString]) -> io::Result<Option<Client>> {
     let target = Arc::new(Target::default());
     // Before the start, so that no signal can end this process alone.
     let signals = Signals::new([SIGHUP, SIGINT, SIGQUIT, SIGTERM])?;
-    let client = Client::follow(open(app, arguments)?, Arc::clone(&target))?;
+    let Some(pid) = open(app, arguments)? else {
+        return Ok(None);
+    };
+    let client = match Client::follow(pid, Arc::clone(&target)) {
+        // It ended between the two.
+        Err(error) if error.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => return Ok(None),
+        client => client?,
+    };
     // Until the end of this process. A terminal does not know the client, so it gets these from here as well.
     thread::spawn(move || forward(signals, &target, &[SIGINT, SIGQUIT]));
-    Ok(client)
+    Ok(Some(client))
 }
 
 impl Client {

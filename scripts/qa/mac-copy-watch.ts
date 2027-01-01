@@ -2,7 +2,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Folders } from "./mac-copy-bundle.ts";
 import type { Process } from "./mac-copy-processes.ts";
 
 const REGULAR_APP = "/Applications/Discord.app";
@@ -96,5 +95,5 @@ export function summarize(log: string, preferences: string): { facts: string[]; 
   };
 }
 
-export const readLogs = ({ run }: Folders) =>
-  LOGS.map((name) => join(run, "data/logs", name)).filter((path) => existsSync(path)).map((path) => readFileSync(path, "utf8")).join("\n");
+export const readLogs = (folder: string) =>
+  LOGS.map((name) => join(folder, name)).filter((path) => existsSync(path)).map((path) => readFileSync(path, "utf8")).join("\n");

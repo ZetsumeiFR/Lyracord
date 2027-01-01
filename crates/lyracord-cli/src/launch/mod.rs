@@ -162,8 +162,7 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
                 .inspect_err(|reason| eprintln!("note: {}: {reason}", prepare::CANNOT_USE))
                 .ok();
             let given = &arguments.arguments;
-            let (_, client) = starter.start_again(&paths, &build, given, library.as_deref())?;
-            return Ok(client.wait().map_err(Failure::Start)?.code());
+            return starter.start_again(&paths, &build, given, library.as_deref());
         }
     };
     starter.explain_once(&paths, was_used);

@@ -149,6 +149,8 @@ mod tests {
             let runs = grows(2000);
             wake.send(true).unwrap();
             let () = said.recv().unwrap();
+            // It falls asleep once more, and that counts once.
+            grows(300);
             let hangs = !grows(300);
             println!("runs {runs} hangs {hangs}");
             std::process::exit(0);

@@ -29,7 +29,7 @@ pub fn folder(paths: &Paths) -> PathBuf {
 
 /// Whether a client runs from the copy, however it was started. Its copy must stay as it is.
 pub fn is_running(paths: &Paths) -> bool {
-    // By the folder's real name and not the copy's: whoever has deleted the copy still has a client that runs from it.
+    // A client whose copy was deleted under it is not seen: the kernel then no longer says where its program was.
     fs::canonicalize(&paths.data).is_ok_and(|data| {
         let real = Paths {
             config: data.clone(),
@@ -82,32 +82,41 @@ impl Starter {
             );
         }
         link(&paths.copy_library(), library).map_err(Failure::Start)?;
-        self.open(paths, arguments)
+        let client = open(paths, arguments)?;
+        let ended = || Failure::Start(io::Error::other("it ended at once"));
+        let program = paths.copy().join(APP).join(PROGRAM);
+        let program = fs::canonicalize(program).map_err(Failure::Start)?;
+        Ok((program, client.ok_or_else(ended)?))
     }
 
-    /// Hands the arguments over to the client that runs. `_library` is for Linux, where the second client could stay.
+    /// Hands the arguments over to the client that runs, and returns the exit code. `_library` is for Linux, where the
+    /// second client could stay.
     pub fn start_again(
         &self,
         paths: &Paths,
         _build: &Build,
         arguments: &[OsString],
         _library: Option<&Path>,
-    ) -> Result<(PathBuf, Client), Failure> {
-        self.open(paths, arguments)
-    }
-
-    fn open(&self, paths: &Paths, arguments: &[OsString]) -> Result<(PathBuf, Client), Failure> {
-        let app = fs::canonicalize(paths.copy().join(APP)).map_err(Failure::Start)?;
-        // A variable of this process, which the client would inherit, must not turn it into something else.
-        if std::env::var_os(TASK).is_some() {
-            return Err(Failure::Start(io::Error::other(format!("{TASK} is set"))));
+    ) -> Result<u8, Failure> {
+        match open(paths, arguments)? {
+            Some(client) => Ok(client.wait().map_err(Failure::Start)?.code()),
+            // It was done before macOS knew it. That is what such a client is for.
+            None => Ok(0),
         }
-        let client = supervise::start(&app, arguments).map_err(Failure::Start)?;
-        Ok((app.join(PROGRAM), client))
     }
 
     #[allow(clippy::unused_self, reason = "on Linux it says what it found")]
     pub fn explain_once(&self, _: &Paths, _: bool) {}
+}
+
+/// `None` when the client has ended already.
+fn open(paths: &Paths, arguments: &[OsString]) -> Result<Option<Client>, Failure> {
+    let app = fs::canonicalize(paths.copy().join(APP)).map_err(Failure::Start)?;
+    // A variable of this process, which the client would inherit, must not turn it into something else.
+    if std::env::var_os(TASK).is_some() {
+        return Err(Failure::Start(io::Error::other(format!("{TASK} is set"))));
+    }
+    supervise::start(&app, arguments).map_err(Failure::Start)
 }
 
 /// Lets the link lead to the library, or takes it away.

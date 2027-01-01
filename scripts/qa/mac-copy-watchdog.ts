@@ -2,18 +2,18 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Folders, lock } from "./mac-copy-bundle.ts";
-import { startedAt, stop } from "./mac-copy-processes.ts";
+import { leaveRunning, startedAt, stop } from "./mac-copy-processes.ts";
 import { Refusal } from "./mac-lib.ts";
 import { qaPath } from "./mac-output.ts";
 
-type Known = { readonly pid: number; readonly started: string };
+export type Known = { readonly pid: number; readonly started: string };
 type Record = Known & { readonly script: number };
 
 /** Time after the end of a session in which the script itself stops the copy. */
 const GRACE_SECONDS = 40;
 
 const fileOf = ({ root }: Folders) => join(root, "watchdog.json");
-const runs = ({ pid, started }: Known) => started !== "" && startedAt(pid) === started;
+export const runs = ({ pid, started }: Known) => started !== "" && startedAt(pid) === started;
 
 /** A record is damaged while its watchdog writes it, and stays so when that was interrupted. */
 function recorded(copy: Folders): Record | "damaged" | undefined {
@@ -23,23 +23,25 @@ function recorded(copy: Folders): Record | "damaged" | undefined {
   return started ? { pid: Number(pid), started, script: Number(script) } : "damaged";
 }
 
-export const watchdogRuns = (watchdog: Known) => runs(watchdog);
+/** Whether one runs, or may run. */
+export function hasWatchdog(copy: Folders): boolean {
+  const known = recorded(copy);
+  return known === "damaged" || (known !== undefined && runs(known));
+}
 
-/** Returns only when the watchdog runs for this script. Its record also keeps a second session out. */
-export async function startWatchdog(copy: Folders, seconds: number): Promise<Known> {
+/**
+ * Returns only when the watchdog runs for this script. Its record also keeps a second session out. `command` is the script
+ * that has the command `watchdog`.
+ */
+export async function startWatchdog(copy: Folders, seconds: number, command = "mac-copy.ts"): Promise<Known> {
   const earlier = recorded(copy);
   if (earlier === "damaged") {
     throw new Refusal(`${copy.name}/watchdog.json is damaged, so it is not known whether a watchdog runs: run stop, then delete that file`);
   }
   if (earlier && runs(earlier)) throw new Refusal("another session is being watched");
   if (earlier) rmSync(fileOf(copy));
-  const argv = [join(import.meta.dir, "mac-copy.ts"), "watchdog", copy.name, String(process.pid), startedAt(process.pid), String(seconds)];
-  // The shell ends at once. What it leaves behind has a session of its own and is nobody's child, so a signal to
-  // the script, its group or its process tree does not reach it.
-  Bun.spawn(["/bin/sh", "-c", '"$@" </dev/null >>"$0" 2>&1 &', join(copy.root, "watchdog.log"), process.execPath, ...argv], {
-    detached: true,
-    stdio: ["ignore", "ignore", "ignore"],
-  });
+  const argv = [join(import.meta.dir, command), "watchdog", copy.name, String(process.pid), startedAt(process.pid), String(seconds)];
+  leaveRunning(join(copy.root, "watchdog.log"), [process.execPath, ...argv]);
   for (const end = Date.now() + 10_000; Date.now() < end; await Bun.sleep(100)) {
     const now = recorded(copy);
     if (now && now !== "damaged" && now.script === process.pid && runs(now)) return now;

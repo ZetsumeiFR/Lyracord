@@ -396,3 +396,133 @@ same way. Helper processes change by themselves and are only counted.
 (settings, caches, logs, local storage). macOS refuses the Doriterm host access to that folder, and
 the script neither asks for the permission nor opens the folder. EQUAL says nothing about it. That a
 Lyracord copy stays out of it has to be shown with `lsof` on the copy.
+
+## A visit
+
+A visit starts the product's own copy while the user is there. `mac-visit.ts` runs on the Mac. Everything of it lies in
+`~/lyracord-qa/visit`, the copy's data included.
+
+**State: not approved.** Three protections of the regular Discord that the sandbox of `mac-copy.ts` gave have no replacement; see
+[What replaces the sandbox](#what-replaces-the-sandbox). No visit before the user has decided about them.
+
+### How a step works
+
+`launch`, `dock`, `handover` and `resign` need a go-ahead value, as `mac-copy.ts start` does: `plan <step> [arguments]` prints it, **then ask
+the user**, then run the step with `--go-ahead <value>`. A value is valid for 30 minutes and for one use. It is bound to the step and its
+arguments, to the launcher, the library, the guard, the compile helper and the stored builds, and to the signature of the copy, which
+is verified first. `stop` never needs one.
+
+`mac.ts exec` ends a command and all it started after 600 seconds. So `launch` leaves the launcher, the copy and a watcher behind
+that belong to no command, and returns when the copy runs.
+
+The watcher looks from before the start, without a pause, and ends the copy when
+
+- a file of the regular Discord, another keychain, or a file of the home that is not in `EXPECTED` (`mac-visit-look.ts`) is open in it;
+- two looks in a row failed: `lsof` did not answer within five seconds, or said nothing about a program of the copy that runs;
+- one of the reasons of `mac-copy.ts` holds (`verdict` in `mac-copy-watch.ts`): the regular Discord started, ended or restarted; `/Applications`,
+  the regular app or the login items changed; macOS counts the copy as part of another program; the copy started a program from outside
+  its folder; a password dialog is open; an updater is at work; the data folder stays empty for 20 seconds; the watchdog is gone;
+- an hour has passed.
+
+**Nobody starts the copy unwatched.** Outside a step its program is not executable, so a click in the Dock starts nothing; macOS may
+say that it cannot be opened. Only the
+watcher allows a start, after its first look, and starts the launcher itself. `dock` starts the watcher alone and waits five minutes for the click. The watchdog
+of `mac-copy.ts` watches the watcher: when either dies, the other locks and ends the copy. A watcher that waits for a start ends when the launcher
+has ended, after five minutes, or on `stop`.
+
+Limits: a file that is opened and closed between two looks is not seen (about eight looks a second). When the watcher and the watchdog are killed at the
+same moment, the copy goes on; `status` says so and `stop` ends it.
+
+### What replaces the sandbox
+
+"Watched" means that the copy is ended after the fact. It prevents nothing.
+
+| The sandbox refused | In a visit | Consequence |
+| --- | --- | --- |
+| **Reading and writing the regular profile** | **Nothing prevents it.** The guard answers `HOME` and the data folder, so the client has no reason to go there; open files are watched | A fault of the client, or a file opened for a moment, could read or change the regular Discord's data. In starts A to D the sandbox logged no such attempt, with the same build and the same two variables. macOS refused our own test program these files as well; whether it refuses the copy is not known |
+| **Writing the settings of other applications, the regular Discord's included** | **Nothing prevents it and nothing would notice.** The copy has an identifier of its own, and macOS files its settings under that | By reading: the main program imports only the function that reads settings; the web framework imports one that writes, and the main program contains the text `com.hnc.Discord`. Whether that text is ever used for settings is not known |
+| **Keychain** | The guard, in the main program and every library it loads | No request of the main program reaches a regular record; proven with stand-ins |
+| **Keychain, in the helpers** | **The guard is not in them.** | The library of the helper for media imports the calls for records of Discord's group `dave-persistent-keys`. Without Discord's signature macOS should refuse that group; expected, not measured for a helper |
+| Reading other files of the home | watched | a file could be read; the client is the official program |
+| Writing anywhere else, `/Applications` | its program file is writable, so the client does not try to move itself; `/Applications` is watched | a move could not hit the regular app, because the copy has another name |
+| Login items | `HOME` is the copy's own, and the folder is watched | services for login items are not watched: answer "no" and look in System Settings afterwards |
+| Programs from outside | watched | ends the copy |
+| Signals to other programs, Apple events | nothing for signals; macOS asks before an application is controlled | answer "Don't Allow" |
+| The regular client's `discord-ipc` sockets | nothing: both use the same folder for temporary files | a game or an editor may show its status in the other client, and the other way round |
+| Links of Discord | the guard refuses, the copy claims none, and `after` compares the program for them | - |
+| Permission prompts in A and B | nothing | the user answers, see the plan |
+| Clipboard, notifications between programs, contacts, calendars, disks, installation | nothing; macOS asks for personal data | as for every application. The clipboard has to work for the user |
+| A double click starts nothing | the same lock | - |
+
+### The plan
+
+One person at the Mac, one at the terminal (`M` is `bun scripts/qa/mac.ts`, `V` is `bun scripts/qa/mac.ts exec bun scripts/qa/mac-visit.ts`). Hold
+`flock ~/.cache/lyracord/live-mac.lock`. Mains power, no voice call. Before each `plan`, say what will happen; **only a clear yes counts**.
+
+Preparation, without the user and without a start:
+
+```sh
+M sync 12
+M exec cargo build --release -p lyracord-cli -p lyracord-loader -p lyracord-guard-library --features lyracord-loader/qa
+V prepare release
+M exec cargo run --release -p lyracord-phoenix --example phoenix-store -- fetch osx-arm64 '<home>/lyracord-qa/visit/phoenix'
+M baseline visit
+V before
+V records
+```
+
+| Step | Commands | The user | Good when |
+| --- | --- | --- | --- |
+| 1 First start, without Lyracord | `V plan launch --vanilla`, yes, `V launch --go-ahead <value> --vanilla`, `V status` | looks, touches nothing | sign-in screen 1, signed in 0, nobody's account; helpers noted |
+| 2 The sentence | none; read it out | answers "yes, I understand" | otherwise `V stop`, and the visit is over |
+| 3 Sign-in | `V status`, `V records` | scans the code, solves a captcha | signed in 1; one new record `dev.lyracord.phoenix.<code>.*`, the others as before |
+| 4 Permissions | `V status` | tries microphone and camera in the settings, clicks a web link | both work, the link opens the browser |
+| 5 With Lyracord, and a second start | the user quits; `W plan launch`, yes, `W launch --go-ahead <value>`; `V plan handover`, yes, `V handover --go-ahead <value>`; `V status` after 30 seconds, then once more | quits, later looks at the window and types into the search field | still signed in; the table below; handed over, no window |
+| 6 Quit with waiting work | none | quits while the copy runs | `V status`: launcher ended with 0; no new crash report |
+| 7 New signature, without the frame | `V plan resign`, yes, `V resign --go-ahead <value>`; `X plan launch`, yes, `X launch --go-ahead <value>`; `V status` | tries microphone and camera again | still signed in, macOS asks again; `frame: missing`, self-test passed with `"frame":"next"` |
+| 8 Dock | the user quits; `V plan dock`, yes, `V dock --go-ahead <value>` | clicks the icon after "the copy can be started now" | runs and is watched |
+| 9 End | `V stop`, `V after`, `V records`, `M baseline visit` | quits | `after` lists only files of Lyracord; EQUAL |
+
+`W` and `X` are `V` with the test switches of todo 29: `M exec env LYRACORD_QA_SELF_TEST=waiting bun scripts/qa/mac-visit.ts`, and for `X`
+also `LYRACORD_QA_MISSING=frame`. A value is bound to them.
+
+What `status` has to say in step 5 (todo 29, part B):
+
+| Question | Answer in `status` |
+| --- | --- |
+| Do the three parts work | `allocator`, `interface-thread` and `frame` active; self-test `passed`, `values` 10000, `closures` 1000, `frame` asked |
+| Does the allocator give what was asked for (`malloc_size`) | `allocator: active`: the library compares three blocks at every start, one of them with an alignment of 64, and otherwise names the reason |
+| Does the hook engine accept `queue_effect` in the signed copy | `frame: active`; otherwise the reason of the engine |
+| Is the client well | `healthy: yes` after 30 seconds, 0 panics |
+| Quit with work waiting | `"waiting":20` before, then step 6 |
+| Does the picture change after a refresh | `frame_ms` shows that the client drew everything again. Nothing looks different, because nothing of Lyracord changes a color yet: todo 17 sees it first. The user says whether the window stays whole |
+
+A crash inside the client sends Discord a report of its own, as every crash of the client does.
+
+The sentence of step 2: "Any program that you run can read the sign-in of this copy without a question from macOS. For your regular Discord
+macOS would ask first. Is that all right for you?"
+
+What the user answers:
+
+| Question of macOS or of the client | Answer |
+| --- | --- |
+| microphone, camera, for "Lyracord Phoenix" | Allow |
+| the same for any other name | Don't Allow, and stop |
+| keychain, "confidential information", a password | Deny or Cancel, and stop |
+| data of other applications | Don't Allow, and stop |
+| "Move to Applications" | No |
+| open at login, be the program for Discord links, control another application | No |
+| keystrokes, screen recording, notifications, local network | No is right; nothing of the visit needs them |
+
+Stop at once (`V stop`) when one of the answers above says so, an account shows before the sign-in, the regular Discord changes, closes or
+comes to the front, a window says "was not started", `status` ends with 1, or `baseline` is not EQUAL.
+
+**The user alone** ends everything by quitting "Lyracord Phoenix" (Command-Q; if it hangs, Option-Command-Esc, "Lyracord Phoenix", Force
+Quit). Within seconds the watcher ends and locks the copy; nothing of it runs or can be started after that. Logging out ends it too. Nothing
+depends on the connection to the other person.
+
+**Afterwards** the copy stays signed in, locked, in `~/lyracord-qa/visit`. To remove the sign-in: in the regular Discord, Settings, Devices, log out
+the one named like this visit. The folder, its keychain record and the files named in
+[macos-copy.md](macos-copy.md#what-the-copy-leaves-outside-its-folders) are removed only after the user said so.
+
+The tests of `launch-mac` rehearse every step with a stand-in, except `prepare`, `records` and what only the real client does.

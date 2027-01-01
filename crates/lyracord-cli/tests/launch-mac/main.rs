@@ -5,6 +5,7 @@
 
 #[path = "../../../lyracord-macos/tests/mac/support.rs"]
 mod support;
+mod visit;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -49,10 +50,13 @@ struct Installation {
 
 impl Installation {
     fn new() -> Self {
+        Self::at("Lyracord home")
+    }
+
+    /// In this folder of a temporary one.
+    fn at(place: &str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let home = fs::canonicalize(folder.path())
-            .unwrap()
-            .join("Lyracord home");
+        let home = fs::canonicalize(folder.path()).unwrap().join(place);
         let installed = Self { folder, home };
         for name in ["bin", "lib", "phoenix/osx-arm64/2.0.1/files"] {
             fs::create_dir_all(installed.home.join(name)).unwrap();
@@ -182,6 +186,15 @@ fn the_copy_gets_lyracord_and_the_launcher_its_exit_code() {
 }
 
 #[test]
+fn a_first_start_that_ends_at_once_is_told() {
+    let installed = Installation::new();
+    // Ends before macOS knows it as an application.
+    let (code, errors) = installed.launch(&["--", "quick"]);
+    assert_eq!(code, Some(125), "{errors}");
+    assert!(notice(&errors).contains("it ended at once"), "{errors}");
+}
+
+#[test]
 fn vanilla_starts_the_same_copy_without_lyracord() {
     let installed = Installation::new();
     let (code, errors) = installed.launch(&["--vanilla", "--", "app", "4"]);
@@ -251,7 +264,10 @@ fn a_changed_copy_is_refused_with_the_words_of_macos() {
         notice.contains("a sealed resource is missing or invalid"),
         "{notice}"
     );
-    assert!(notice.contains("Delete that folder"), "{notice}");
+    assert!(
+        notice.contains("Quit Discord first, then delete that folder"),
+        "{notice}"
+    );
 }
 
 #[test]
@@ -395,6 +411,11 @@ fn a_client_from_the_dock_keeps_its_copy() {
     let (code, errors) = installed.launch(&["--vanilla"]);
     assert_eq!(code, Some(125), "{errors}");
     assert!(notice(&errors).contains("already running"), "{errors}");
+    // Hands over so fast that macOS never knows it as an application.
+    let (code, errors) = installed.launch(&["--", "quick"]);
+    assert_eq!(code, Some(0), "{errors}");
+    assert!(errors.contains("gets this start"), "{errors}");
+    assert!(!errors.contains("notice: "), "{errors}");
     let (code, errors) = installed.launch(&["--", "app", "0"]);
     let (still, after) = (running(&program), CopyRecord::read(&folder));
     succeed(Command::new("/bin/kill").arg(client.to_string()));

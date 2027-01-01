@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import { join } from "node:path";
 import { parts } from "./mac-baseline.ts";
 import { type ExecResult, type InputAction, type Mask, Refusal, remoteBash } from "./mac-lib.ts";
-import { BASELINE, RUN_IN_FOLDER, SHOT_FILE, SYNC_FOLDER } from "./mac-scripts.ts";
+import { BASELINE, GUARD, RUN_IN_FOLDER, SHOT_FILE, SYNC_FOLDER } from "./mac-scripts.ts";
 
 export type ExecOptions = { readonly timeoutSeconds: number; readonly stdin?: Uint8Array };
 
@@ -110,9 +110,7 @@ type GuardAction = InputAction | { readonly kind: "identify" } | { readonly kind
 async function guarded(remote: Remote, target: Target, action: GuardAction): Promise<string | undefined> {
   const source = await Bun.file(join(import.meta.dir, "mac-guard.jxa.js")).text();
   const request = JSON.stringify({ ...target, action });
-  const result = await remote.exec(["/usr/bin/osascript", "-l", "JavaScript", "-e", source, "--", request], {
-    timeoutSeconds: QUICK,
-  });
+  const result = await remote.exec(remoteBash(GUARD, [source, request]), { timeoutSeconds: QUICK });
   // Script errors can quote paths from the Mac, so only the status is passed on.
   if (result.exitCode !== 0 || result.timedOut) {
     throw new Refusal(`the guard failed (exit ${result.exitCode}); nothing may be assumed to have been sent`);
