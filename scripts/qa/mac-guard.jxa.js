@@ -58,14 +58,15 @@ function guard({ session, designated, action }) {
   const home = ObjC.unwrap($.NSHomeDirectory());
   const real = (path) => ObjC.unwrap($(path).stringByResolvingSymlinksInPath);
   const wanted = designated.startsWith("~/") ? home + designated.slice(1) : designated;
-  const suffix = "/Discord.app/Contents/MacOS/Discord";
-  const allowed = [`${home}/lyracord-qa/phoenix`, `${home}/Library/Application Support/Lyracord`];
+  const program = "Contents/MacOS/Discord";
+  const allowed = [`${home}/lyracord-qa/phoenix/Discord.app/${program}`,
+    `${home}/Library/Application Support/Lyracord/client/Lyracord Phoenix.app/Contents/MacOS/Lyracord Phoenix`];
   const protectedRoots = ["/Applications/Discord.app", `${home}/Library/Application Support/discord`];
   const protectedPath = (path) => protectedRoots.some((root) =>
     (path + "/").toLowerCase().startsWith(root.toLowerCase() + "/"));
   const files = $.NSFileManager.defaultManager;
   function safePath(path) {
-    if (!path || protectedPath(path) || path !== wanted || !allowed.some((dir) => path === dir + suffix)) return false;
+    if (!path || protectedPath(path) || path !== wanted || !allowed.includes(path)) return false;
     let current = home;
     for (const component of path.slice(home.length + 1).split("/")) {
       current += "/" + component;

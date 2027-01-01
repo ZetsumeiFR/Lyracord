@@ -1,0 +1,25 @@
+[package]
+name = "lyracord-macos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lyracord-core = { path = "../lyracord-core" }
+lyracord-guard = { path = "../lyracord-guard" }
+plist = "1"
+rustix.workspace = true
+thiserror.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+libc.workspace = true
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "libc", "NSRunningApplication", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSString", "NSURL"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

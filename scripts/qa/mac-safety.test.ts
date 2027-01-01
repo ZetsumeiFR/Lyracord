@@ -14,7 +14,7 @@ afterEach(() => mac.dispose());
 const session = ["--go-ahead", "42:1700000000000"] as const;
 const executable = "Discord.app/Contents/MacOS/Discord";
 const managed = `lyracord-qa/phoenix/${executable}`;
-const installed = `Library/Application Support/Lyracord/${executable}`;
+const installed = "Library/Application Support/Lyracord/client/Lyracord Phoenix.app/Contents/MacOS/Lyracord Phoenix";
 
 async function refused() {
   const file = join(mac.home, "out.png");
@@ -55,6 +55,7 @@ test.each([
   "lyracord-qa/F83/Editor.app/Contents/MacOS/Editor",
   managed.replace("Discord.app", "Renamed.app"),
   managed.replace("Discord.app", "discord.app"),
+  `Library/Application Support/Lyracord/${executable}`,
   managed.replace("phoenix", "Phoenix"),
   `Library/Application Support/discord/phoenix-1/${executable}`,
   `Applications/${executable}`,

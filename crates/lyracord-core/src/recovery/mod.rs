@@ -70,6 +70,8 @@ mod state;
 mod tests;
 mod versions;
 
-pub use file::{ProcessLock, RecoveryFile, boot_id, launched_client};
+pub use file::{ProcessLock, RecoveryFile, launched_client};
 pub use state::{End, Reason, Run, Stage, State};
 pub use versions::Versions;
+
+pub use crate::system::boot_id;

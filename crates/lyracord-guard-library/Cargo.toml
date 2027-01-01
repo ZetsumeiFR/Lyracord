@@ -1,0 +1,25 @@
+[package]
+name = "lyracord-guard-library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "lyracordguard"
+crate-type = ["cdylib"]
+# In a program of its own the guard would refuse the start. `lyracord-macos` tests it where it belongs.
+test = false
+
+[features]
+# The keychain file of a test takes the place of the user's. Never part of a release.
+qa = []
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+lyracord-guard = { path = "../lyracord-guard" }
+
+[build-dependencies]
+lyracord-build = { path = "../lyracord-build" }
+
+[lints]
+workspace = true

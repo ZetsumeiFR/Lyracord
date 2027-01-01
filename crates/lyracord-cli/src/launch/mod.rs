@@ -1,8 +1,8 @@
 //! `lyracord launch`: starts the stored build of the client with Lyracord, or without.
 //!
-//! No file of the client is changed. The library is named in `LD_PRELOAD` of the client, and the client's
-//! data goes to a folder of Lyracord's. This process stays until the client has ended, because only a
-//! parent learns whether a program crashed or was killed; see `lyracord_core::recovery`. A client that
+//! No file of the stored build is changed. On Linux the library is named in `LD_PRELOAD` of the client; on macOS a
+//! copy of the build is started, whose guard loads it. The client's data goes to a folder of Lyracord's. This process stays until the client has ended, because the
+//! recovery has to know whether it crashed or was killed; see `lyracord_core::recovery`. A client that
 //! starts itself again is followed.
 //!
 //! One launcher at a time starts the client, and holds a lock for as long as that client runs. So two starts
@@ -12,10 +12,13 @@
 mod library;
 mod notify;
 mod prepare;
+#[cfg(target_os = "linux")]
 mod regular;
-#[cfg_attr(not(target_os = "linux"), path = "no_sign_in.rs")]
+#[cfg(target_os = "linux")]
 mod sign_in;
 mod slow;
+#[cfg_attr(target_os = "macos", path = "start_mac.rs")]
+mod start;
 mod supervise;
 #[cfg(test)]
 mod tests;
@@ -27,18 +30,20 @@ use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::PathBuf;
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::{Duration, SystemTime};
 
 use lyracord_core::paths::{Paths, PathsError};
 use lyracord_core::recovery::{RecoveryFile, Versions, boot_id};
-use lyracord_core::session;
-use lyracord_phoenix::{Build, Platform, Store};
+#[cfg(target_os = "macos")]
+use lyracord_macos::CopyError;
+use lyracord_phoenix::{Build, Store};
 use thiserror::Error;
 
-use crate::report;
-use library::Preload;
-use sign_in::{Missing, SignIn};
+use crate::{explained, report};
+#[cfg(target_os = "linux")]
+use sign_in::Missing;
+use start::{PLATFORM, Starter};
 use turn::Turn;
 
 /// What `launch` returns when it did not start the client. Other codes are the client's own.
@@ -79,8 +84,7 @@ struct Mode {
 enum Failure {
     #[error(transparent)]
     Paths(#[from] PathsError),
-    #[error("Lyracord cannot start Discord on this system yet")]
-    Unsupported,
+    #[cfg(target_os = "linux")]
     #[error(
         "a regular Discord has its data in {}, or that cannot be ruled out, and both would share one stored \
          sign-in when they use the same account: signing out of one could sign out the other. Lyracord cannot \
@@ -105,6 +109,14 @@ enum Failure {
     Starting,
     #[error("another `lyracord launch` is starting or ending Discord; try again in a few seconds")]
     Busy,
+    #[cfg(target_os = "macos")]
+    #[error(
+        "{0} is missing next to the program `lyracord`. Installing Lyracord again repairs that"
+    )]
+    Guard(&'static str),
+    #[cfg(target_os = "macos")]
+    #[error("the copy of Discord that Lyracord starts cannot be used")]
+    Copy(#[from] CopyError),
     #[error("Discord did not start")]
     Start(#[source] io::Error),
 }
@@ -114,39 +126,20 @@ pub fn execute(arguments: &Arguments) -> ExitCode {
         Ok(code) => ExitCode::from(code),
         Err(failure) => {
             report(&failure);
-            notify::show_last("Discord was not started", &format!("{failure}."));
+            notify::show_last(
+                "Discord was not started",
+                &format!("{}.", explained(&failure)),
+            );
             ExitCode::from(NOT_STARTED)
         }
     }
 }
 
 fn launch(arguments: &Arguments) -> Result<u8, Failure> {
-    if !cfg!(target_os = "linux") {
-        return Err(Failure::Unsupported);
-    }
     let paths = Paths::from_env()?;
-    let variable = |name: &str| {
-        let value = std::env::var_os(name);
-        // Without `HOME` the system knows the folder.
-        value.or_else(|| {
-            std::env::home_dir()
-                .filter(|_| name == "HOME")
-                .map(Into::into)
-        })
-    };
-    let regular = regular::profile(variable, &paths.client_data());
-    // See the table in `sign_in`.
-    let mut sign_in = SignIn::start(&paths);
-    if let Some(folder) = regular
-        && let Some(why) = sign_in.missing.take_if(|why| !why.is_safe_beside_regular())
-    {
-        return Err(Failure::RegularDiscord { folder, why });
-    }
+    let starter = Starter::new(&paths)?;
     let build = usable_build(&paths, SystemTime::now())?;
-    let program = build.main_binary();
-    let program = fs::canonicalize(&program).map_err(Failure::Start)?;
     let mode = &arguments.mode;
-    let mut preload = Preload::inherited();
 
     let data = paths.client_data();
     let was_used = fs::read_dir(&data).is_ok_and(|mut entries| entries.next().is_some());
@@ -155,12 +148,6 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
         .mode(0o700)
         .create(&data)
         .map_err(|error| Failure::Data(data.clone(), error))?;
-    let mut command = Command::new(&program);
-    command
-        .args(&arguments.arguments)
-        .env("LIBDISCORD_DATA_DIR", data);
-    session::give_back(&mut command);
-    sign_in.give_to(&mut command);
 
     let lock = match turn::take(&paths)? {
         Turn::Mine(lock) => lock,
@@ -171,16 +158,15 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
         Turn::Theirs(_) => {
             eprintln!("note: Discord is already running and gets this start");
             // Should that client be ending just now, this one stays, so it gets the library too.
-            match library::find() {
-                Ok(library) => preload.add(library),
-                Err(reason) => eprintln!("note: {}: {reason}", prepare::CANNOT_USE),
-            }
-            preload.give_to(&mut command);
-            let client = supervise::start(command).map_err(Failure::Start)?;
+            let library = library::find()
+                .inspect_err(|reason| eprintln!("note: {}: {reason}", prepare::CANNOT_USE))
+                .ok();
+            let given = &arguments.arguments;
+            let (_, client) = starter.start_again(&paths, &build, given, library.as_deref())?;
             return Ok(client.wait().map_err(Failure::Start)?.code());
         }
     };
-    sign_in.explain_once(&paths, was_used);
+    starter.explain_once(&paths, was_used);
     // Nothing of Lyracord's may be needed to start the client alone, so nothing is looked for before it is
     // known that it is wanted, and whatever goes wrong with it leaves the client alone.
     let versions = Versions::new(&build.version(), &build.package_sha256());
@@ -190,22 +176,21 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
         prepare::usable_library()
     };
     let uses_library = library.is_some();
-    if let Some(library) = library {
+    if uses_library {
         prepare::tell_about_settings(&paths);
         // Without it the library searches itself, which the start of the client then waits for.
         if let Err(error) = warm::fill_cache(&build, &paths.site_cache()) {
             eprintln!("note: the search for the sites was not prepared: {error}");
         }
-        preload.add(library);
     }
-    preload.give_to(&mut command);
     let name = |pid| {
         if let Some(Err(error)) = lock.as_ref().map(|lock| lock.name_client(pid)) {
             // Others then wait for a while and give up.
             eprintln!("note: other starts will not find this one: {error}");
         }
     };
-    let mut client = supervise::start(command).map_err(Failure::Start)?;
+    let given = &arguments.arguments;
+    let (program, mut client) = starter.start(&paths, &build, given, library.as_deref())?;
     loop {
         name(Some(client.pid()));
         let watch = uses_library.then(|| slow::watch(&paths.data, client.pid()));
@@ -229,7 +214,7 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
 /// The current build, if the client will not refuse to run because of its age.
 fn usable_build(paths: &Paths, now: SystemTime) -> Result<Build, Failure> {
     let folder = paths.phoenix();
-    let selection = Store::new(&folder).selection(Platform::LinuxX64)?;
+    let selection = Store::new(&folder).selection(PLATFORM)?;
     if let Some(notice) = selection.notice {
         eprintln!("note: {notice}");
     }

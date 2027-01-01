@@ -1,5 +1,6 @@
 //! When a start counts as healthy.
 
+#[cfg(target_os = "linux")]
 use std::fs;
 use std::time::Duration;
 
@@ -36,7 +37,11 @@ impl Health {
     }
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) use crate::macos::wakeups;
+
 /// How often the main thread of this process went to sleep.
+#[cfg(target_os = "linux")]
 pub(crate) fn wakeups() -> Option<u64> {
     let status =
         fs::read_to_string(format!("/proc/self/task/{}/status", std::process::id())).ok()?;

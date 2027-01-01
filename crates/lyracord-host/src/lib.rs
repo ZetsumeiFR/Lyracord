@@ -5,7 +5,8 @@
 //! 1. It does nothing at all in any program but the managed client; see `client`.
 //! 2. It does not hide. The client's environment stays as it was started with, and the library stays in the
 //!    client's memory map under its own name, so the client's own reports tell about it. Programs outside the
-//!    client's package get an environment without the library; see `children`.
+//!    client's package get an environment without the library; see `children`. On macOS no environment names it: the
+//!    guard of the client's copy loads it, see `lyracord-guard-library`.
 //! 3. Everything that needs the client's code happens in the constructor, while it is the only
 //!    thread: write the marker, read the image, find the sites and what they share, make the plan,
 //!    drop the image, install the hooks. Whatever may block, such as plugins, settings, status and log,
@@ -43,6 +44,8 @@ mod ending;
 mod gate;
 mod health;
 mod log;
+#[cfg(target_os = "macos")]
+mod macos;
 mod marker;
 mod plan;
 mod probe;
@@ -56,6 +59,7 @@ mod status;
 mod third_party;
 
 pub use boot::{Options, enter};
+#[cfg(target_os = "linux")]
 pub use ending::exit_at_once;
 pub use gate::{Gate, Step};
 pub use lyracord_locate::{SharedId, Subject};

@@ -3,6 +3,9 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+use lyracord_guard::BACKGROUND;
+
 /// How long a process that is about to end waits for the desktop.
 const PATIENCE: Duration = Duration::from_secs(2);
 
@@ -39,7 +42,14 @@ fn send(title: &'static str, text: &str) -> Receiver<()> {
     answered
 }
 
-#[cfg(not(target_os = "linux"))]
-fn send(_: &'static str, _: &str) -> Receiver<()> {
+/// macOS only lets an application with a permission show a notification, so this is a small window. It waits for
+/// nobody.
+#[cfg(target_os = "macos")]
+fn send(title: &'static str, text: &str) -> Receiver<()> {
+    if std::env::var_os(BACKGROUND).is_some() {
+        eprintln!("notice: {title}. {text}");
+    } else if let Err(error) = lyracord_macos::show_notice(title, text) {
+        eprintln!("note: macOS shows no notice: {error}");
+    }
     channel().1
 }

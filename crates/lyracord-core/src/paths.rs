@@ -45,6 +45,21 @@ impl Paths {
         self.data.join("discord")
     }
 
+    /// On macOS, the folder with the copy of the client that is started.
+    pub fn copy(&self) -> PathBuf {
+        self.data.join("client")
+    }
+
+    /// The copy's own `HOME`.
+    pub fn copy_home(&self) -> PathBuf {
+        self.data.join("home")
+    }
+
+    /// A link to Lyracord's library, for as long as the copy is to load it.
+    pub fn copy_library(&self) -> PathBuf {
+        self.copy().join("library")
+    }
+
     /// Exists when the client has had a sign-in of its own, and the user knows.
     pub fn own_sign_in(&self) -> PathBuf {
         self.data.join("own-sign-in")

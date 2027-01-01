@@ -1,5 +1,5 @@
 // Standalone Mac entry point for the runner's output folders, sent together with mac-output.ts.
-import { lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 import { qaPath, readOwned, UnsafePath } from "./mac-output.ts";
@@ -42,6 +42,17 @@ async function sync(todo: string, manifest: string) {
   }
 }
 
+/** macOS files crashes, permissions and links by these names, so a stand-in under them would leave traces for the real one. */
+const REGULAR = /com\.hnc\./i;
+
+/** No command may name the identifiers of the regular Discord, and no test may use them. The product has to know them. */
+function refuseRegular(argv: string[]) {
+  const named = argv.some((argument) => REGULAR.test(argument));
+  const tests = [...new Bun.Glob("crates/*/{tests,examples}/**/*").scanSync({ onlyFiles: true })];
+  const file = named ? undefined : tests.find((path) => REGULAR.test(readFileSync(path, "latin1")));
+  if (named || file) refuse(`the identifier of the regular Discord is used in ${file ?? "the command"}`);
+}
+
 function run(todo: string, argv: string[]) {
   const env = {
     ...process.env,
@@ -52,6 +63,7 @@ function run(todo: string, argv: string[]) {
   };
   const path = `${env.CARGO_TARGET_DIR}/debug:${homedir()}/.cargo/bin:${process.env["PATH"]}`;
   process.chdir(qaPath(todo, "directory"));
+  refuseRegular(argv);
   const program = Bun.which(argv[0] ?? "", { PATH: path });
   if (!program) process.exit(127);
   if (!process.execve) throw new Error("execve unavailable");

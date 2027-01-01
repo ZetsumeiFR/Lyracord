@@ -42,6 +42,10 @@ Exit codes: the remote program's own code for `test` and `exec`; 1 a baseline di
 step; 2 bad usage; 3 refused; 4 an incomplete or unusable baseline; 75 the Mac is busy (load per core above 1, under 15% memory or 10 GiB
 disk free); 124 the remote command passed the 600 s limit and was ended.
 
+The program that runs our commands on the Mac has access keys in its environment. Every script that `mac.ts` starts there, and so
+every command of `test` and `exec` and the copy that `mac-copy.ts` starts, gets a short list of variables instead (`KEPT` in
+`mac-scripts.ts`). `test` and `exec` refuse a command or a test that names an identifier of the regular Discord (`com.hnc.`).
+
 Cargo's registry and build output are in `~/lyracord-qa/cargo-home` and `~/lyracord-qa/target/<todo>`,
 so the first run of a todo downloads and builds everything.
 
@@ -83,7 +87,7 @@ Both actions refuse unless all of this holds:
 - the program path the kernel reports passes the same check as the one from Launch Services;
 - its exact executable matches `LYRACORD_COPY`, either
   `~/lyracord-qa/phoenix/Discord.app/Contents/MacOS/Discord` (default, todo 28) or
-  `~/Library/Application Support/Lyracord/Discord.app/Contents/MacOS/Discord` (todo 12).
+  `~/Library/Application Support/Lyracord/client/Lyracord Phoenix.app/Contents/MacOS/Lyracord Phoenix` (todo 12).
   Quote `~` so it expands on the Mac. Absolute Mac paths work too. These are fixed locations;
   no arbitrary `LYRACORD_HOME`, renamed copies, links below home or multiply linked executables.
   The regular app and profile are independently excluded;

@@ -12,12 +12,15 @@ lyracord-core = { path = "../lyracord-core" }
 lyracord-hook = { path = "../lyracord-hook" }
 lyracord-image = { path = "../lyracord-image" }
 lyracord-locate = { path = "../lyracord-locate" }
-lyracord-phoenix = { path = "../lyracord-phoenix" }
 lyracord-plugins = { path = "../lyracord-plugins" }
 lyracord-wasm = { path = "../lyracord-wasm" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+# On macOS the record of the client's copy says what is needed.
+[target.'cfg(target_os = "linux")'.dependencies]
+lyracord-phoenix = { path = "../lyracord-phoenix" }
 
 [dev-dependencies]
 sha2.workspace = true

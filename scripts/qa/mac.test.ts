@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Remote, syncFolder, trackedArchive } from "./mac-actions.ts";
 import { exitStatus, healthProblem, parseCommand, parseHealth, remoteBash, UsageError } from "./mac-lib.ts";
 import { fakeMac, keychainRecord } from "./mac-fixture.ts";
@@ -95,6 +95,65 @@ describe("remote result", () => {
       expect(result.exitCode).toBe(101);
       expect(result.stdout.trim()).toBe(`${home}/lyracord-qa/cargo-home|${home}/lyracord-qa/target/3|test a b`);
     }));
+});
+
+describe("environment", () => {
+  /** What a command on the Mac sees. Only names, so that no failing test can print a value. */
+  const seen = async (host: Record<string, string>, script: string) => {
+    let result = { stdout: "", stderr: "", exitCode: 0 };
+    await sandbox(async (home) => {
+      mkdirSync(join(home, "lyracord-qa/3"), { recursive: true });
+      mkdirSync(join(home, "lyracord-qa/owners"));
+      writeFileSync(join(home, "lyracord-qa/owners/3"), "me\n");
+      result = await bash(remoteBash(RUN_IN_FOLDER, ["3", "me", "bash", "-c", script]), { HOME: home, ...host });
+    });
+    return result;
+  };
+
+  test("a secret of the host reaches no command", async () => {
+    const host = { INVENTED_API_KEY: "invented-secret", INVENTED_OAUTH_TOKEN: "invented-secret", LYRACORD_HOME: "/invented-secret" };
+    const names = await seen(host, "compgen -e | sort");
+    const allowed = ["CARGO_HOME", "CARGO_TARGET_DIR", "HOME", "LANG", "LC_ALL", "OLDPWD", "PATH", "PWD", "RUSTUP_AUTO_INSTALL", "SHLVL", "TMPDIR", "USER", "_"];
+    expect(names.exitCode).toBe(0);
+    expect(names.stdout.split("\n").filter((name) => name && !allowed.includes(name))).toEqual([]);
+    const found = await seen(host, "env | grep -c invented-secret");
+    expect(found.stdout.trim()).toBe("0");
+  });
+
+  test("the variables of cargo and of the tests arrive", async () => {
+    const result = await seen({ CARGO_BUILD_JOBS: "4", LYRACORD_TEST_MACHO: "/a b" }, 'echo "$CARGO_BUILD_JOBS|$LYRACORD_TEST_MACHO"');
+    expect(result.stdout.trim()).toBe("4|/a b");
+  });
+});
+
+describe("the regular client's identifier", () => {
+  const attempt = async (argv: string[], file = "", content = "") => {
+    let result = { stdout: "", stderr: "", exitCode: 0 };
+    await sandbox(async (home) => {
+      const folder = join(home, "lyracord-qa/3");
+      mkdirSync(join(folder, dirname(file)), { recursive: true });
+      if (file) writeFileSync(join(folder, file), content);
+      mkdirSync(join(home, "lyracord-qa/owners"));
+      writeFileSync(join(home, "lyracord-qa/owners/3"), "me\n");
+      result = await bash(remoteBash(RUN_IN_FOLDER, ["3", "me", ...argv]), { HOME: home });
+    });
+    return result;
+  };
+
+  test("no command may name it, and none runs beside tests that do", async () => {
+    for (const refused of [
+      await attempt(["echo", "codesign -i com.hnc.Discord x"]),
+      await attempt(["echo", "ran"], "crates/a/tests/mac/main.rs", '"com.hnc.Discord.helper"'),
+      await attempt(["echo", "ran"], "crates/a/examples/b.rs", '"COM.HNC.x"'),
+    ]) {
+      expect(refused.exitCode).toBe(3);
+      expect(refused.stdout).toBe("");
+      expect(refused.stderr).toContain("identifier of the regular Discord");
+    }
+    // The product has to know the identifier that it replaces.
+    const product = await attempt(["echo", "ran"], "crates/a/src/identity.rs", '"com.hnc.Discord"');
+    expect(product.stdout.trim()).toBe("ran");
+  });
 });
 
 describe("health", () => {
