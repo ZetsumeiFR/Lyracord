@@ -2,10 +2,52 @@
 // It identifies the target and acts in one process, and every event or capture names the target, so a
 // focus change after the check cannot move the action to another application.
 
+// Window sizes of the client's sign-in screen seen so far. Any other size is refused, not guessed.
+const SIGN_IN_SIZES = [[1280, 800], [1280, 801]];
+// The QR code was measured at x 740-1080, y 240-620. Everything right of this line is painted over.
+const SIGN_IN_MASK_LEFT = 560;
+
 const MODIFIER_FLAGS = { shift: 0x20000, control: 0x40000, option: 0x80000, command: 0x100000 };
 
 function run(argv) {
   return JSON.stringify(guard(JSON.parse(argv[0])));
+}
+
+function bytesOf(data) {
+  const digits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  const bytes = [];
+  let bits = 0, count = 0;
+  for (const digit of ObjC.unwrap(data.base64EncodedStringWithOptions(0)).replace(/=+$/, "")) {
+    bits = (bits << 6) | digits.indexOf(digit);
+    count += 6;
+    if (count < 8) continue;
+    count -= 8;
+    bytes.push((bits >> count) & 255);
+    bits &= (1 << count) - 1;
+  }
+  return bytes;
+}
+
+/**
+ * What the kernel knows about a process: its program's path and its start time in milliseconds.
+ * Neither can be set by the program. Undefined when anything is missing or doubtful.
+ */
+function kernelIdentity(pid) {
+  ObjC.bindFunction("proc_pidinfo", ["int", ["int", "int", "unsigned long long", "void *", "int"]]);
+  ObjC.bindFunction("proc_pidpath", ["int", ["int", "void *", "unsigned int"]]);
+  const info = $.NSMutableData.dataWithLength(136);
+  // 3: PROC_PIDTBSDINFO, a struct proc_bsdinfo of 136 bytes.
+  if ($.proc_pidinfo(pid, 3, 0, info.mutableBytes, 136) !== 136) return undefined;
+  const bytes = bytesOf(info);
+  const number = (at, size) => bytes.slice(at, at + size).reduceRight((value, byte) => value * 256 + byte, 0);
+  const seconds = number(120, 8), micros = number(128, 8);
+  const started = seconds * 1000 + Math.floor(micros / 1000);
+  if (number(12, 4) !== pid || micros >= 1e6 || !/^[1-9]\d{12}$/.test(String(started)) || started > Date.now()) return undefined;
+  const buffer = $.NSMutableData.dataWithLength(4096);
+  const length = $.proc_pidpath(pid, buffer.mutableBytes, 4096);
+  if (length <= 0) return undefined;
+  const text = $.NSString.alloc.initWithDataEncoding(buffer.subdataWithRange($.NSMakeRange(0, length)), 4);
+  return { started, path: ObjC.unwrap(text) };
 }
 
 function guard({ session, designated, action }) {
@@ -40,15 +82,20 @@ function guard({ session, designated, action }) {
   const running = () => $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
   const application = running();
   const name = application ? ObjC.unwrap(application.localizedName) : "unknown";
-  const identity = (app) => `${pid}:${Math.round(app.launchDate.timeIntervalSince1970 * 1000)}`;
-  if (!application || (action.kind !== "identify" && session !== identity(application)) ||
+  // Launch Services gives no launch time to a program started inside the sandbox, so ask the kernel.
+  const identity = () => {
+    const kernel = kernelIdentity(pid);
+    return kernel && safePath(kernel.path) ? `${pid}:${kernel.started}` : undefined;
+  };
+  const current = application && identity();
+  if (!current || (action.kind !== "identify" && session !== current) ||
       !safePath(ObjC.unwrap(application.executableURL.path))) {
     return refuse(`the frontmost application is ${name}, not the expected Lyracord process`);
   }
-  if (action.kind === "identify") return { done: true, session: identity(application) };
+  if (action.kind === "identify") return { done: true, session: current };
   const stillFront = () => {
     const app = running();
-    return app && !app.terminated && identity(app) === session && safePath(ObjC.unwrap(app.executableURL.path)) && front() === pid;
+    return app && !app.terminated && identity() === session && safePath(ObjC.unwrap(app.executableURL.path)) && front() === pid;
   };
 
   // Both are questions only: neither shows a permission prompt.
@@ -66,7 +113,14 @@ function guard({ session, designated, action }) {
   switch (action.kind) {
     case "shot": {
       const { Width, Height } = window.kCGWindowBounds;
-      if (!action.masks.length || action.masks.some(([x,y,w,h]) => x+w > Width || y+h > Height)) {
+      const masks = [...action.masks];
+      if (action.signIn) {
+        if (!SIGN_IN_SIZES.some(([w, h]) => w === Width && h === Height)) {
+          return refuse(`${Width}x${Height} is not a known size of the sign-in window`);
+        }
+        masks.push([SIGN_IN_MASK_LEFT, 0, Width - SIGN_IN_MASK_LEFT, Height]);
+      }
+      if (!masks.length || masks.some(([x,y,w,h]) => x+w > Width || y+h > Height)) {
         return refuse("mask outside window");
       }
       if (!stillFront()) return refuse("target changed");
@@ -80,7 +134,7 @@ function guard({ session, designated, action }) {
       $.CGContextDrawImage(context, $.CGRectMake(0, 0, width, height), image);
       $.CGContextSetRGBFillColor(context, 0, 0, 0, 1);
       const scale = width / Width;
-      for (const [x, y, w, h] of action.masks) {
+      for (const [x, y, w, h] of masks) {
         const left = Math.floor(x * scale), top = Math.floor(y * scale);
         const right = Math.ceil((x+w) * scale), bottom = Math.ceil((y+h) * scale);
         $.CGContextFillRect(context, $.CGRectMake(left, height-bottom, right-left, bottom-top));

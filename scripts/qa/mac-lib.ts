@@ -13,7 +13,7 @@ export const USAGE = `usage: bun scripts/qa/mac.ts <command>
   test <cargo test args>      sync again, then run cargo test there
   exec <program> [args]       run a program in the synced folder, without a shell
   identify                    show the frontmost managed copy's pid:start-ms
-  shot --go-ahead <pid:start-ms> <local file.png> x,y,width,height [more masks ...]
+  shot --go-ahead <pid:start-ms> <local file.png> x,y,width,height|sign-in [more masks ...]
   input --go-ahead <pid:start-ms> text <string>
   input --go-ahead <pid:start-ms> key <code> [command|shift|option|control ...]
   input --go-ahead <pid:start-ms> click <x> <y>
@@ -31,7 +31,7 @@ export type Command =
   | { readonly kind: "test"; readonly args: readonly string[] }
   | { readonly kind: "exec"; readonly args: readonly string[] }
   | { readonly kind: "identify" }
-  | { readonly kind: "shot"; readonly session: string; readonly file: string; readonly masks: readonly Mask[] }
+  | { readonly kind: "shot"; readonly session: string; readonly file: string; readonly masks: readonly Mask[]; readonly signIn: boolean }
   | { readonly kind: "input"; readonly session: string; readonly action: InputAction }
   | { readonly kind: "baseline"; readonly name: string };
 
@@ -96,12 +96,12 @@ export function parseCommand([kind, ...args]: readonly string[]): Command {
       if (kind === "input") return { kind, session, action: parseInput(action) };
       const [file, ...rectangles] = action;
       if (!file?.endsWith(".png") || !rectangles.length) throw new UsageError("shot needs a .png file and masks");
-      const masks = rectangles.map((value): Mask => {
+      const masks = rectangles.filter((value) => value !== "sign-in").map((value): Mask => {
         const [x, y, width, height, ...extra] = value.split(",");
         if (extra.length || !Number(width) || !Number(height)) throw new UsageError("expected x,y,width,height");
         return [integer(x, "x"), integer(y, "y"), integer(width, "width"), integer(height, "height")];
       });
-      return { kind, session, file, masks };
+      return { kind, session, file, masks, signIn: rectangles.includes("sign-in") };
     }
     case "baseline": {
       const [name = "default"] = args;

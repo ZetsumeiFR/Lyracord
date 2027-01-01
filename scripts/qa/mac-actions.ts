@@ -104,7 +104,7 @@ export function runInFolder(remote: Remote, { todo, checkout }: Folder, argv: re
 /** The one process shot and input may act on. */
 export type Target = { readonly session: string; readonly designated: string };
 
-type GuardAction = InputAction | { readonly kind: "identify" } | { readonly kind: "shot"; readonly file: string; readonly masks: readonly Mask[] };
+type GuardAction = InputAction | { readonly kind: "identify" } | { readonly kind: "shot"; readonly file: string; readonly masks: readonly Mask[]; readonly signIn: boolean };
 
 /** Checks and acts in one remote process (mac-guard.jxa.js). Returns the file a capture wrote. */
 async function guarded(remote: Remote, target: Target, action: GuardAction): Promise<string | undefined> {
@@ -132,10 +132,10 @@ export async function sendInput(remote: Remote, target: Target, action: InputAct
   await guarded(remote, target, action);
 }
 
-export async function takeShot(remote: Remote, target: Target, masks: readonly Mask[]): Promise<Uint8Array> {
+export async function takeShot(remote: Remote, target: Target, masks: readonly Mask[], signIn: boolean): Promise<Uint8Array> {
   const name = `shot-${Bun.randomUUIDv7()}.png`;
   await step(remote, SHOT_FILE, [name, "prepare"]);
-  const file = await guarded(remote, target, { kind: "shot", masks, file: `~/lyracord-qa/${name}` });
+  const file = await guarded(remote, target, { kind: "shot", masks, signIn, file: `~/lyracord-qa/${name}` });
   if (!file?.endsWith(`/lyracord-qa/${name}`)) throw new Error("unexpected capture file");
   try {
     await step(remote, SHOT_FILE, [name, "read"]);

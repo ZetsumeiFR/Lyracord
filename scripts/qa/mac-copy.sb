@@ -1,0 +1,91 @@
+; Sandbox for the managed Phoenix copy on the Mac. The last matching rule wins.
+; Parameters: APP bundle, RUN writable folder, REGULAR regular profile, HOME real home,
+; NETWORK on|off, PERMISSIONS on|off. Proven item by item with mac-probe.m; see docs/qa-mac.md.
+(version 1)
+(allow default)
+
+; Files: write only below RUN; no contents of the real home; nothing at all of the regular profile.
+(deny file-write*)
+(allow file-write* (subpath (param "RUN")) (subpath "/dev"))
+; The client tries to move itself to /Applications when it cannot write its own program file. Let only that one
+; file count as writable; it cannot be replaced or renamed, and every start verifies the signature first.
+(allow file-write-data (literal (string-append (param "APP") "/Contents/MacOS/Discord")))
+(deny file-read-data (subpath (param "HOME")))
+(allow file-read-data (subpath (param "APP")) (subpath (param "RUN")))
+(deny file-read* file-write*
+  (subpath (param "REGULAR"))
+  (subpath (string-append (param "HOME") "/Library/Keychains"))
+  (subpath "/Library/Keychains"))
+
+; Programs: only the copy's own. This also rules out open, osascript, launchctl and security.
+(deny process-exec*)
+(allow process-exec* (subpath (param "APP")))
+
+; Other processes and applications.
+(deny signal)
+(allow signal (target self) (target children) (target same-sandbox))
+(deny appleevent-send)
+(deny lsopen)
+(deny job-creation)
+(deny authorization-right-obtain)
+(deny hid-control)
+
+; Changes made through system services do not count as file writes, so each area is closed by itself.
+; docs/qa-mac.md lists the areas, the decision for each and what stays reachable.
+; Settings: write only the copy's own; read only its own, the user's general ones and Apple's.
+(deny user-preference-write user-preference-read)
+(allow user-preference-write (preference-domain "dev.lyracord.phoenix-copy"))
+(allow user-preference-read
+  (preference-domain "dev.lyracord.phoenix-copy")
+  (preference-domain "kCFPreferencesAnyApplication")
+  (preference-domain-prefix "com.apple."))
+; Distributed notifications to other applications, and the clipboard. Darwin notifications (notify_post),
+; which carry only a name, still get out. The rule for posting alone did not stop a message,
+; so their service is closed too. The copy then also hears none, for example about a changed appearance.
+(deny distributed-notification-post)
+(deny mach-lookup
+  (global-name-prefix "com.apple.distributed_notifications")
+  (global-name-prefix "com.apple.pasteboard")
+  (global-name-prefix "com.apple.coreservices.uasharedpasteboard"))
+; Personal data, accounts and activity.
+(deny mach-lookup (global-name-regex
+  #"^com\.apple\.(AddressBook|contacts|calendar|CalendarAgent|remind|photo|accountsd|aa\.|ak\.|amsaccountsd|icloud|cloudd|bird|kvsd|imagent|imcore|iChat|telephony|facetime|mail|Notes|health|home[a-z]*d|siri|Siri|assistant|shortcuts|suggest|coreduet|useractivity|knowledge|coreservices\.lsuseractivity|AuthenticationServices|passd)"))
+; Disks, backups, files of other programs, installation.
+(deny mach-lookup (global-name-regex
+  #"^com\.apple\.(DiskArbitration|diskimage|backupd|revisiond|DesktopServices|FileCoordination|FileProvider|fileprovider|metadata\.mdflagwriter|metadata\.mdbulkimport|corespotlight|appinstalld|appstore|AppStore|installd|installer|Installer|softwareupdate|mobile\.softwareupdate)"))
+; Settings of the system and of other applications, dialogs in the system's name.
+(deny mach-lookup (global-name-regex
+  #"^com\.apple\.(ManagedClient|remotemanagement|RemoteManagement|preferences\.|systempreferences|hidpreferenceshelper|wallpaper|screensharing|sidecar|sharing|Safari|webkit\.webpushd|dt\.automationmode|UNCUserNotification|notificationcenterui|donotdisturb|coreservices\.quarantine-resolver)"))
+
+; Keychain services. trustd stays reachable: certificate checks need it.
+(deny mach-lookup
+  (global-name "com.apple.SecurityServer")
+  (global-name "com.apple.systemkeychain")
+  (global-name-prefix "com.apple.securityd")
+  (global-name-prefix "com.apple.security.agent")
+  (global-name-prefix "com.apple.security.auth"))
+
+; Login items, link handlers, launching through Launch Services.
+(deny mach-lookup
+  (global-name "com.apple.xpc.smd")
+  (global-name "com.apple.xpc.loginitemregisterd")
+  (global-name-prefix "com.apple.backgroundtaskmanagement")
+  (global-name-prefix "com.apple.coreservices.sharedfilelistd")
+  (global-name-prefix "com.apple.lsd"))
+; Reading the list of applications. AppKit needs it.
+(allow mach-lookup (global-name "com.apple.lsd.mapdb"))
+
+; Without tccd no permission prompt can appear and every permission counts as refused. The prompt for
+; notifications does not come from tccd, so their services are closed with it.
+(if (not (equal? (param "PERMISSIONS") "on"))
+  (deny mach-lookup
+    (global-name "com.apple.tccd")
+    (global-name "com.apple.tccd.system")
+    (global-name-prefix "com.apple.usernotifications")
+    (global-name-prefix "com.apple.usernoted")))
+
+(if (not (equal? (param "NETWORK") "on"))
+  (deny network*))
+; The regular client's local sockets are never reachable; the copy has its own below RUN.
+(deny network-outbound (remote unix-socket (path-regex #"/discord-ipc-[0-9]+$")))
+(allow network* (local unix-socket (subpath (param "RUN"))) (remote unix-socket (subpath (param "RUN"))))
