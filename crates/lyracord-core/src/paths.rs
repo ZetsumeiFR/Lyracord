@@ -33,6 +33,43 @@ const PLATFORM: Platform = if cfg!(target_os = "macos") {
     Platform::Linux
 };
 
+/// What is where below [`Paths::data`].
+impl Paths {
+    /// The store of official builds.
+    pub fn phoenix(&self) -> PathBuf {
+        self.data.join("phoenix")
+    }
+
+    /// The client's own data, with the sign-in. Apart from that of a regular Discord.
+    pub fn client_data(&self) -> PathBuf {
+        self.data.join("discord")
+    }
+
+    /// The answers of earlier searches for sites.
+    pub fn site_cache(&self) -> PathBuf {
+        self.data.join("cache/sites")
+    }
+
+    /// What the plugins store, one file each.
+    pub fn plugin_storage(&self) -> PathBuf {
+        self.data.join("storage")
+    }
+
+    /// Third-party plugins, a folder each.
+    pub fn plugins(&self) -> PathBuf {
+        self.data.join("plugins")
+    }
+
+    /// What the running client says about Lyracord.
+    pub fn status(&self) -> PathBuf {
+        self.data.join("status.json")
+    }
+
+    pub fn log(&self) -> PathBuf {
+        self.data.join("logs/lyracord.log")
+    }
+}
+
 impl Paths {
     /// # Errors
     /// When the environment names no usable folder.

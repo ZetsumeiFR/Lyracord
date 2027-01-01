@@ -89,7 +89,8 @@ overwrite its disk state and does not stop other accounts from opening.
 Storage success means **accepted in memory**, not durable. The writer holds
 one snapshot while saving and at most one waiting ID per preloaded account;
 subsequent mutations replace its pending state. Saves use a private temporary
-file, file sync, atomic rename, then directory sync. On shutdown stop guest
+file, file sync, atomic rename, then directory sync. `open` removes what a save that was cut off left behind, so
+a folder must have one owner. On shutdown stop guest
 calls first, then call `flush(timeout)` and inspect its result. A timeout does
 not kill a filesystem operation in progress.
 

@@ -8,5 +8,13 @@ license.workspace = true
 name = "lyracord"
 crate-type = ["cdylib"]
 
+[features]
+# Every switch that only tests need. Never part of a release.
+qa = []
+
+[dependencies]
+lyracord-api.workspace = true
+lyracord-host = { path = "../lyracord-host" }
+
 [lints]
 workspace = true

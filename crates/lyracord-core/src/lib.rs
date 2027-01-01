@@ -1,5 +1,7 @@
 //! Platform-independent logic: settings, the plugin engine and themes.
 
 pub mod engine;
+pub mod files;
 pub mod paths;
+pub mod recovery;
 pub mod settings;

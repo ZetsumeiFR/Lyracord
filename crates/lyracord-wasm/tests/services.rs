@@ -94,3 +94,36 @@ fn logs_have_one_bounded_line_and_a_sliding_rate_limit() {
         assert!(!line.text.contains('\n'));
     }
 }
+
+#[test]
+fn what_cut_off_saves_left_behind_is_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let id: PluginId = "first".parse().unwrap();
+    let service = PluginServices::open(dir.path(), [&id]).unwrap();
+    service.storage_set(&id, "key", b"value").unwrap();
+    service.flush(Duration::from_secs(2)).unwrap();
+    drop(service);
+    // As the killed process leaves it, under a name that the library for temporary files gives.
+    let (_, cut_off) = tempfile::NamedTempFile::new_in(dir.path())
+        .unwrap()
+        .keep()
+        .unwrap();
+    std::fs::write(&cut_off, b"{\"key\":[1").unwrap();
+    std::fs::write(dir.path().join("unknown"), b"{}").unwrap();
+    // What cannot be removed does not keep the rest, whatever comes first in the folder.
+    let more: Vec<_> = (0..20)
+        .map(|number| dir.path().join(format!(".tmp-file-{number}")))
+        .collect();
+    for (number, file) in more.iter().enumerate() {
+        std::fs::write(file, b"{").unwrap();
+        std::fs::create_dir(dir.path().join(format!(".tmp-folder-{number}"))).unwrap();
+    }
+    let service = PluginServices::open(dir.path(), [&id]).unwrap();
+    assert!(!cut_off.exists());
+    assert!(more.iter().all(|file| !file.exists()));
+    assert!(
+        dir.path().join("unknown").exists(),
+        "of a plugin that is gone for now"
+    );
+    assert_eq!(service.storage_get(&id, "key").unwrap().unwrap(), b"value");
+}

@@ -2,6 +2,7 @@
 
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -49,6 +50,14 @@ pub struct Loaded {
     pub recovery: Option<Recovery>,
 }
 
+/// One state of the settings file on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Revision {
+    file: u64,
+    length: u64,
+    changed: (i64, i64),
+}
+
 /// One settings file as found.
 enum Found {
     Missing,
@@ -74,6 +83,17 @@ impl SettingsStore {
 
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// Differs after every save, so that a reader can tell cheaply when to load again. `None`
+    /// without a file.
+    pub fn revision(&self) -> Option<Revision> {
+        let file = fs::metadata(self.folder.join(MAIN)).ok()?;
+        Some(Revision {
+            file: file.ino(),
+            length: file.len(),
+            changed: (file.ctime(), file.ctime_nsec()),
+        })
     }
 
     /// Reads the settings without waiting for a lock and without writing anything. Without any
