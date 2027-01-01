@@ -3,8 +3,11 @@
 
 mod build;
 mod check;
+mod consent;
 mod create;
+mod page;
 mod project;
+mod running;
 mod settings;
 mod trial;
 
@@ -18,8 +21,13 @@ use lyracord_api::{PluginId, SettingKey};
 pub enum Command {
     /// Show every plugin, whether it is on, and its settings.
     List,
-    /// Turn a plugin on.
-    Enable { id: PluginId },
+    /// Turn a plugin on. One of another author is shown first and needs your consent.
+    Enable {
+        id: PluginId,
+        /// Agree without the question to the file with this SHA-256, and to no other.
+        #[arg(long, value_name = "SHA256")]
+        accept: Option<String>,
+    },
     /// Turn a plugin off.
     Disable { id: PluginId },
     /// Change a setting of a plugin.
@@ -52,8 +60,8 @@ impl Command {
     pub fn run(self) -> anyhow::Result<()> {
         let text = match self {
             Self::List => settings::list()?,
-            Self::Enable { id } => settings::switch(&id, true)?,
-            Self::Disable { id } => settings::switch(&id, false)?,
+            Self::Enable { id, accept } => settings::enable(&id, accept.as_deref())?,
+            Self::Disable { id } => settings::disable(&id)?,
             Self::Set { id, key, value } => settings::set(&id, &key, &value)?,
             Self::New { id } => return create::run(&id),
             Self::Build { folder } => return build::run(&folder),
@@ -71,11 +79,4 @@ fn require_free_id(id: &PluginId) -> anyhow::Result<()> {
         "the id {id} belongs to a plugin that is part of Lyracord. Choose another id."
     );
     Ok(())
-}
-
-/// Text from a plugin or its files, without what could steer the terminal.
-fn printable(text: &str) -> String {
-    text.chars()
-        .map(|one| if one.is_control() { ' ' } else { one })
-        .collect()
 }

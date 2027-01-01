@@ -1,7 +1,7 @@
 //! Lyracord's own threads, and the end of the process.
 //!
-//! There are two, because a plugin may hang: `lyracord-plugins` calls plugins, and `lyracord` never
-//! does. It writes `status.json`, which then says that the plugin is still starting, and does the last
+//! There are two, and a third one for plugins of other authors, because a plugin may hang:
+//! `lyracord-plugins` calls plugins, and `lyracord` never does. It writes `status.json`, which then says that the plugin is still starting, and does the last
 //! work when the process ends. So a hanging plugin stops neither.
 
 use std::hash::{BuildHasher, RandomState};
@@ -29,12 +29,12 @@ use crate::{ending, marker, signals, status, third_party};
 /// How much of the time in `ending` the storage may take.
 const FLUSH: Duration = Duration::from_secs(1);
 
-/// What the two threads tell each other for `status.json`.
+/// What the threads tell each other for `status.json`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Shared {
     pub settings: Option<&'static str>,
     pub storage: Option<&'static str>,
-    pub third_party: Option<String>,
+    pub third_party: third_party::Report,
     pub is_healthy: bool,
 }
 
@@ -73,10 +73,17 @@ pub(crate) fn start(host: &'static Host) {
         }
     }
     if host.recovery.is_some() {
+        update(host, |shared| {
+            shared.third_party.problem =
+                Some("left out during the recovery. `lyracord launch --normal` ends it".to_owned());
+        });
         // Nothing that could fail: one report, and no thread.
         drop(write_out(host, false));
         return;
     }
+    update(host, |shared| {
+        shared.third_party.problem = Some(third_party::NOT_YET.to_owned());
+    });
     let (ask, asked) = sync_channel(1);
     let started = signals::blocked(|| {
         let watcher = Builder::new().name("lyracord".into()).spawn(move || {
@@ -166,7 +173,7 @@ fn write_out(host: &Host, has_ended: bool) -> io::Result<bool> {
 }
 
 /// Does everything that calls plugins, and so may hang with one.
-fn run_plugins(host: &'static Host, asked: &Receiver<()>, watcher: &Thread) {
+fn run_plugins(host: &'static Host, asked: &Receiver<()>, watcher: &'static Thread) {
     let mut plugins = lyracord_plugins::all(
         || Box::new(jiff::ZonedDateTime::now),
         // Keys from the system's random source, mixed anew for each call.
@@ -203,8 +210,27 @@ fn run_plugins(host: &'static Host, asked: &Receiver<()>, watcher: &Thread) {
             log(format_args!("a built-in plugin was left out: {error}"));
         }
     }
-    let third_party = third_party::open(host).err();
-    update(host, |shared| shared.third_party = third_party);
+    let (ask_third_party, third_party_asked) = sync_channel(1);
+    let started = Builder::new()
+        .name("lyracord-third-party".into())
+        .spawn(move || {
+            let report = |report| {
+                update(host, |shared| shared.third_party = report);
+                watcher.unpark();
+            };
+            let services = SERVICES.get();
+            contain(|| third_party::run(host, engine, services, &third_party_asked, report));
+        });
+    if let Err(error) = started {
+        log(format_args!(
+            "no thread for plugins of other authors: {}",
+            error.kind()
+        ));
+        update(host, |shared| {
+            shared.third_party.problem =
+                Some("the system allows no more threads. Restart Discord".to_owned());
+        });
+    }
 
     let store = SettingsStore::new(&host.paths.config);
     let mut is_busy = false;
@@ -218,6 +244,9 @@ fn run_plugins(host: &'static Host, asked: &Receiver<()>, watcher: &Thread) {
             return;
         }
         is_busy = apply_settings(host, engine, &store);
+        // After the settings: what is registered then starts on threads of its own. A request that waits
+        // already covers this change too.
+        let _ = ask_third_party.try_send(());
         watcher.unpark();
         host.options
             .probe

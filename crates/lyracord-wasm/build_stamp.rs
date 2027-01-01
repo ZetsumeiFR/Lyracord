@@ -20,6 +20,11 @@ pub fn stamp(root: &Path) -> io::Result<String> {
         "src/error.rs",
         "src/wire.rs",
         "src/helper_main.rs",
+        // Whether a component fits is found out with these, and a failure is remembered for
+        // one stamp.
+        "../../wit/lyracord-plugin.wit",
+        "src/guest.rs",
+        "src/imports.rs",
     ] {
         let file = root.join(path);
         println!("cargo:rerun-if-changed={}", file.display());

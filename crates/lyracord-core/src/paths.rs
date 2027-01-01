@@ -60,6 +60,11 @@ impl Paths {
         self.data.join("plugins")
     }
 
+    /// Which plugin files could not be prepared.
+    pub fn plugin_failures(&self) -> PathBuf {
+        self.data.join("cache/plugin-failures")
+    }
+
     /// What the running client says about Lyracord.
     pub fn status(&self) -> PathBuf {
         self.data.join("status.json")

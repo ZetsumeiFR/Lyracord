@@ -7,6 +7,10 @@ use std::{
     time::Instant,
 };
 
+/// Whose fault it is not: neither this plugin's nor its author's.
+const TOO_MANY: &str = "32 plugins of other authors are on already, which is the most. Turn off \
+                        another one, then this one too, and after a few seconds this one on again";
+
 impl Approved {
     fn instantiate(&mut self, attempt: &ComponentStart) -> Result<Option<Live>, SandboxError> {
         let candidate = &self.candidate;
@@ -79,7 +83,7 @@ impl Approved {
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < 32).then_some(n + 1)
             })
-            .map_err(|_| PluginError("32 components already enabled".into()))?;
+            .map_err(|_| PluginError(TOO_MANY.into()))?;
         match self.instantiate(&attempt) {
             Ok(Some(live)) => self.live = Some(live),
             other => {
@@ -90,7 +94,7 @@ impl Approved {
                     .fetch_sub(1, Ordering::AcqRel);
                 return other
                     .map(drop)
-                    .map_err(|error| PluginError(error.to_string()));
+                    .map_err(|error| PluginError(error.with_next_step()));
             }
         }
         #[cfg(test)]

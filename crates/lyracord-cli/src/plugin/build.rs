@@ -23,9 +23,8 @@ pub fn run(folder: &Path) -> Result<()> {
     file.persist(project.component())
         .context("cannot replace plugin.wasm")?;
     println!(
-        "Built plugin.wasm of {} {}, {} KiB. Next: lyracord plugin check",
+        "Built plugin.wasm of {}, {} KiB. Next: lyracord plugin check",
         project.manifest.id,
-        project.manifest.version,
         component.len().div_ceil(1024)
     );
     Ok(())

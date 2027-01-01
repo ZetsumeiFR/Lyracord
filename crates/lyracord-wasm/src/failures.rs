@@ -7,6 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// How the hash of a file is shown and named.
+pub fn hexadecimal(sha256: &[u8; 32]) -> String {
+    sha256.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// The oldest go first. Twice as many as plugins that can be on at once.
 const MAX_RECORDS: usize = 64;
 
@@ -34,8 +39,7 @@ impl FailureMemory {
     }
 
     fn record(&self, sha256: &[u8; 32]) -> PathBuf {
-        let name: String = sha256.iter().map(|byte| format!("{byte:02x}")).collect();
-        self.0.join(name)
+        self.0.join(hexadecimal(sha256))
     }
 
     /// An unreadable or cut record counts as none: then the file is only tried once more.

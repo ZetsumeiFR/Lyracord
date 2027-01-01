@@ -14,7 +14,10 @@ fn stalled_disk_never_owns_the_guest_lock_and_updates_coalesce() {
             lines: VecDeque::new(),
         },
     );
-    let service = PluginServices(Arc::new(Owner(shared.clone())));
+    let service = PluginServices(Arc::new(Owner(
+        shared.clone(),
+        std::fs::File::open("/").unwrap(),
+    )));
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("plugins");
     let set = "i32.const 64 i32.const 6 i32.const 64 i32.const 6 call $set if unreachable end";

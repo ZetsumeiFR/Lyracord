@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use lyracord_api::Permission;
-use lyracord_wasm::{RAN_TOO_LONG, Sandbox, SandboxError, built_helper};
+use lyracord_wasm::{RAN_TOO_LONG, Sandbox, SandboxError, built_helper, clean, quoted};
 use wit_component::DecodedWasm;
 
 use super::project::{Project, explain};
-use super::trial::{self, Trial};
-use super::{build, printable};
+use super::trial::{self, LINE, Trial};
+use super::{build, page};
 
 /// A busy computer can make one run late. A plugin that is slow itself is late every time.
 const TRIES: usize = 3;
@@ -20,11 +20,11 @@ const TRIES: usize = 3;
 pub fn run(folder: &Path) -> Result<()> {
     let project = Project::open(folder)?;
     let manifest = &project.manifest;
-    println!(
-        "{} {}, permissions: {}",
-        manifest.id,
-        manifest.version,
-        names(&manifest.permissions)
+    print!(
+        "{}{}{}",
+        page::foreign("  Id       ", &quoted(manifest.id.as_str(), 64)),
+        page::foreign("  Version  ", &quoted(&manifest.version.to_string(), 60)),
+        page::own("  Needs    ", &names(&manifest.permissions))
     );
     let source = if project.has_source() {
         Some(build::compile(&project)?)
@@ -129,19 +129,16 @@ fn helper() -> Result<PathBuf> {
 
 fn report(trial: &Trial) -> Result<()> {
     for line in &trial.events {
-        println!("  {line}");
+        print!("{}", page::foreign("  ", line));
     }
-    if !trial.log.is_empty() {
-        println!("Log of the plugin:");
-        for line in &trial.log {
-            println!("  {}", printable(line));
-        }
+    for line in &trial.log {
+        print!("{}", page::foreign("  Log      ", &quoted(line, LINE)));
     }
     let Some(reason) = &trial.fault else {
         println!("OK: the plugin starts, answers and stops in the sandbox.");
         return Ok(());
     };
-    let mut told = format!("the plugin {}", printable(reason));
+    let mut told = format!("the plugin {}", clean(reason));
     if reason.contains(&SandboxError::Identity.to_string()) {
         told += ". plugin.wasm was built with another plugin.toml. Run: lyracord plugin build";
     } else {

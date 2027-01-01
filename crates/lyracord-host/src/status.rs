@@ -3,20 +3,27 @@
 //! It holds names, versions, counters and reasons that were written for it, and nothing about the
 //! user: no path, no setting, no event. The process id tells whether the client still runs.
 
+use std::borrow::Cow;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use std::{io, process};
 
+use lyracord_api::PluginId;
 use lyracord_core::engine::{Origin, PluginInfo, PluginState};
 use lyracord_core::files;
 use lyracord_plugins::jiff;
+use lyracord_wasm::{clean, failure_with_next_step, hexadecimal};
 use serde::Serialize;
 
 use crate::boot::Host;
 use crate::contain;
 use crate::plan::State;
+use crate::third_party::{LeftOut, Report};
 
 const SCHEMA_VERSION: u32 = 1;
+
+const REPLACED: &str =
+    "an earlier file of this plugin is loaded. Restart Discord to use the one that you agreed to";
 
 /// The content that is in the file.
 static WRITTEN: Mutex<Vec<u8>> = Mutex::new(Vec::new());
@@ -42,6 +49,8 @@ struct Status<'a> {
     storage: Option<&'a str>,
     /// Why there are no third-party plugins.
     third_party: Option<&'a str>,
+    /// How many entries of their folder are left out of `plugins`.
+    third_party_unlisted: usize,
     panics: Panics,
 }
 
@@ -80,11 +89,14 @@ struct Site<'a> {
 
 #[derive(Serialize)]
 struct Plugin<'a> {
-    id: &'a str,
-    version: String,
+    /// Missing for a folder whose name is no id.
+    id: Option<&'a str>,
+    version: Option<String>,
     origin: &'static str,
+    /// Of the file that is loaded, for a third-party plugin. Consent is given for it.
+    sha256: Option<String>,
     state: &'static str,
-    reason: Option<&'a str>,
+    reason: Option<Cow<'a, str>>,
 }
 
 #[derive(Serialize)]
@@ -95,24 +107,49 @@ struct Panics {
 }
 
 impl<'a> Plugin<'a> {
-    fn new(info: &'a PluginInfo) -> Self {
+    fn new(info: &'a PluginInfo, third_party: &Report) -> Self {
         let (state, reason) = match &info.state {
             PluginState::Disabled => ("disabled", None),
             PluginState::Enabling => ("enabling", None),
             PluginState::Enabled => ("enabled", None),
             PluginState::Disabling => ("disabling", None),
-            PluginState::Unavailable { reason } => ("unavailable", Some(reason.as_str())),
-            PluginState::Faulted { reason } => ("faulted", Some(reason.as_str())),
+            PluginState::Unavailable { .. } if third_party.replaced.contains(&info.manifest.id) => {
+                ("unavailable", Some(REPLACED.into()))
+            }
+            PluginState::Unavailable { reason } => ("unavailable", Some(reason.into())),
+            PluginState::Faulted { reason } if info.origin == Origin::BuiltIn => {
+                ("faulted", Some(reason.into()))
+            }
+            PluginState::Faulted { reason } => {
+                // The words are ours. Should a plugin's ever get among them, they stay one line.
+                let reason = clean(&failure_with_next_step(reason));
+                ("faulted", Some(reason.into()))
+            }
         };
         Self {
-            id: info.manifest.id.as_str(),
-            version: info.manifest.version.to_string(),
+            id: Some(info.manifest.id.as_str()),
+            version: Some(info.manifest.version.to_string()),
             origin: match info.origin {
                 Origin::BuiltIn => "built-in",
                 Origin::ThirdParty | Origin::Component(_) => "third-party",
             },
+            sha256: match &info.origin {
+                Origin::Component(sha256) => Some(hexadecimal(sha256)),
+                Origin::BuiltIn | Origin::ThirdParty => None,
+            },
             state,
             reason,
+        }
+    }
+
+    fn left_out(plugin: &'a LeftOut) -> Self {
+        Self {
+            id: plugin.id.as_ref().map(PluginId::as_str),
+            version: None,
+            origin: "third-party",
+            sha256: None,
+            state: "unavailable",
+            reason: Some(clean(&plugin.reason).into()),
         }
     }
 }
@@ -186,10 +223,15 @@ fn render(host: &Host, has_ended: bool) -> io::Result<Vec<u8>> {
                 }
             })
             .collect(),
-        plugins: plugins.iter().map(Plugin::new).collect(),
+        plugins: plugins
+            .iter()
+            .map(|info| Plugin::new(info, &shared.third_party))
+            .chain(shared.third_party.left_out.iter().map(Plugin::left_out))
+            .collect(),
         settings: shared.settings,
         storage: shared.storage,
-        third_party: shared.third_party.as_deref(),
+        third_party: shared.third_party.problem.as_deref(),
+        third_party_unlisted: shared.third_party.unlisted,
         panics: Panics { count, last },
     };
     let mut content = serde_json::to_vec_pretty(&status)?;

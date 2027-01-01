@@ -1,5 +1,6 @@
 use std::time::Instant;
 
+use crate::clock::Ticking;
 use lyracord_api::{Host, LogLevel, SettingValue};
 use wasmtime::{
     Error, StoreContextMut, StoreLimits, Trap,
@@ -11,6 +12,8 @@ scoped_tls_hkt::scoped_thread_local!(static CURRENT: for<'a> &'a dyn Host);
 pub(crate) struct State {
     pub limits: StoreLimits,
     pub deadline: Instant,
+    /// From before the first step of a call until after its last.
+    pub ticking: Option<Ticking>,
 }
 
 pub(crate) fn with<T>(host: &dyn Host, f: impl FnOnce() -> T) -> T {

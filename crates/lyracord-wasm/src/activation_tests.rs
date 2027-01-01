@@ -26,6 +26,8 @@ pub(crate) enum Point {
     Enable,
     Enabled,
     Disable,
+    /// Before every call other than the start.
+    Armed,
 }
 type Sample = Option<(u64, Instant)>;
 pub(crate) type Probe = Arc<dyn Fn(Point, Sample) + Send + Sync>;

@@ -33,7 +33,9 @@ name. Files must be regular files, not links. Supply a trusted parent for the
 ## Embedding
 
 Use **one `Sandbox` per running client**, cloned wherever necessary: it owns
-the interpreter, shared epoch ticker and the 32-instance admission counter.
+the interpreter, shared epoch ticker and the 32-instance admission counter. The
+ticker stands still while no plugin is called; `src/clock.rs` says why no call can
+run without it.
 Open it on a worker with `Sandbox::open_remembering(&absolute_compiler_path,
 FailureMemory::new(&folder))`, with a private folder of the host's own. A file
 that is refused, or that needs more memory or processor time than the helper
@@ -47,10 +49,14 @@ tell this from an ordinary start. `Sandbox::open` remembers nothing. An unavaila
 or mismatched companion disables **third-party plugins only**. Never select
 the compiler from settings, the plugin tree, `$PATH` or a plugin manifest.
 Skip discovery altogether in recovery. On a worker, use
-`Sandbox::discover(plugins)` and consume its receiver one folder at a time.
+`Sandbox::discover_others(plugins, known)` and consume its receiver one folder at
+a time; `known` names the plugins that are registered already.
 Do not wait for all folders before presenting a result. Discovery reads, bounds
 and hashes files; it never compiles or invokes the guest. The candidate's
 `manifest()` is the checked TOML, and `sha256()` identifies its retained bytes.
+`PluginFiles` and `installed` read the same files without a sandbox, for a command
+that asks for consent. `SandboxError::with_next_step` tells a user what to do.
+Show every text of a plugin with `quoted`, on a line that starts with a label.
 
 Approval uses `SettingsStore::update` and `SettingsEdit::consent_component`
 with that ID, hash and displayed permissions. Set wanted separately. Refresh
