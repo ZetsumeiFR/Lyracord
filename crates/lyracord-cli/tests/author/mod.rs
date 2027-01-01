@@ -72,10 +72,13 @@ impl Author {
     }
 }
 
+/// All projects share one folder, so the SDK is compiled once.
+pub fn target() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins")
+}
+
 pub fn run(command: &mut Command) -> Said {
-    // All projects share one folder, so the SDK is compiled once.
-    let target = Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugins");
-    let output = command.env("CARGO_TARGET_DIR", target).output().unwrap();
+    let output = command.env("CARGO_TARGET_DIR", target()).output().unwrap();
     Said {
         ok: output.status.success(),
         out: String::from_utf8(output.stdout).unwrap(),
@@ -93,8 +96,27 @@ impl Said {
     #[track_caller]
     pub fn accepts(&self, parts: &[&str]) {
         assert!(self.ok, "{}\n{}", self.out, self.err);
+        let whole = self.whole();
         for part in parts {
-            assert!(self.out.contains(part), "no {part:?} in: {}", self.out);
+            assert!(whole.contains(part), "no {part:?} in: {}", self.out);
         }
+    }
+
+    /// The output with the lines whole again that were broken to fit.
+    pub fn whole(&self) -> String {
+        let mut whole = String::new();
+        for line in self.out.lines() {
+            match line.strip_prefix("  |") {
+                Some(rest) => {
+                    whole.push(' ');
+                    whole += rest.trim_start();
+                }
+                None => {
+                    whole.push('\n');
+                    whole += line;
+                }
+            }
+        }
+        whole
     }
 }

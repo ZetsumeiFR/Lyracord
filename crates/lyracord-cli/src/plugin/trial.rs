@@ -10,9 +10,10 @@ use lyracord_api::{
 };
 use lyracord_core::engine::{Engine, Event, Outcome, PluginState, Services};
 use lyracord_core::settings::{SettingsEdit, SettingsStore};
-use lyracord_wasm::{ComponentPlugin, PluginServices};
+use lyracord_wasm::{ComponentPlugin, PluginServices, quoted};
 
-use super::printable;
+/// The client cuts a line of the log at the same place.
+pub const LINE: usize = 200;
 
 pub struct Trial {
     /// What became of each event.
@@ -44,8 +45,7 @@ impl Services for Listener {
         const MAX_LINES: usize = 200;
         let mut lines = self.log.lock().unwrap_or_else(PoisonError::into_inner);
         if lines.len() < MAX_LINES {
-            // The client cuts a line at the same place.
-            lines.push(message.chars().take(200).collect());
+            lines.push(message.chars().take(LINE).collect());
         }
     }
     fn storage_get(&self, id: &PluginId, key: &str) -> Result<Option<Vec<u8>>, HostError> {
@@ -112,7 +112,7 @@ impl Run<'_> {
                 .map(|(key, value)| match value {
                     SettingValue::Bool(value) => format!("{key} = {value}"),
                     SettingValue::Integer(value) => format!("{key} = {value}"),
-                    SettingValue::Text(value) => format!("{key} = {}", quoted(value.as_str())),
+                    SettingValue::Text(value) => format!("{key} = {}", brief(value)),
                 })
                 .collect();
             self.trial
@@ -219,7 +219,7 @@ impl Run<'_> {
             Outcome::Blocked => "blocked".to_owned(),
             Outcome::Continue(event) => match text(event) {
                 same if same == given => "passed".to_owned(),
-                other => format!("became {}", quoted(&other)),
+                other => format!("became {}", brief(&other)),
             },
         };
         let well = self.is_well();
@@ -227,7 +227,7 @@ impl Run<'_> {
         let given = if permission == Permission::Typing {
             String::new()
         } else {
-            quoted(given) + " "
+            brief(given) + " "
         };
         self.trial
             .events
@@ -236,13 +236,9 @@ impl Run<'_> {
     }
 }
 
-fn quoted(text: &str) -> String {
-    const SHOWN: usize = 60;
-    let mut short: String = printable(text).chars().take(SHOWN).collect();
-    if text.chars().count() > SHOWN {
-        short += "...";
-    }
-    format!("\"{short}\"")
+/// Enough of a text of an event to recognise it.
+fn brief(text: &str) -> String {
+    quoted(text, 60)
 }
 
 /// Rounds of values for all settings that allow more than their default. A number gets both ends

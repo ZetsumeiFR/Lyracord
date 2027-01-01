@@ -32,6 +32,15 @@ const MOST_GIVEN: usize = 1024;
 /// The most records that are remembered for signals. It is as many as one reply can list.
 const MOST_KNOWN: usize = 16 * 1024;
 
+/// Who answers for the secret service.
+pub(crate) enum Found {
+    /// gnome-keyring, and its connection.
+    Gnome(String),
+    Other,
+    /// Nobody, and why the bus cannot start it.
+    Missing(String),
+}
+
 /// Knows which objects the client may name. About records and collections it asks the service for
 /// every message again, because other programs change them at any time, over a connection of its
 /// own, which it opens when needed.
@@ -57,25 +66,57 @@ impl<'a> Guard<'a> {
         }
     }
 
-    /// Lets a message pass only to or from the secret service: one of its names, or the connection
-    /// that owns one now. Anyone else could vouch for any path.
+    /// Lets a message pass only to or from gnome-keyring: one of its names, or its connection. Anyone
+    /// else could vouch for any path, and with another keyring nothing here is proven.
     pub(super) fn is_service(&mut self, name: &str) -> Result<(), Refusal> {
-        if DESTINATIONS.contains(&name) {
-            return Ok(());
+        match self.keyring()? {
+            Found::Gnome(owner) if DESTINATIONS.contains(&name) || owner == name => Ok(()),
+            Found::Gnome(_) | Found::Other => Err(Refusal::denied()),
+            Found::Missing(error) => Err(Refusal {
+                name: error.into(),
+                text: "the keyring is not usable",
+            }),
         }
-        for service in DESTINATIONS {
-            let call = Built::method_call("/org/freedesktop/DBus", "GetNameOwner")
-                .destination("org.freedesktop.DBus")
-                .interface("org.freedesktop.DBus")
-                .build(&service)
-                .map_err(|_| Refusal::malformed())?;
-            // Without an owner, the answer is an error.
-            let reply = self.answer(&call)?;
-            if reply.error_name.is_none() && values::read::<String>(&reply)? == name {
-                return Ok(());
+    }
+
+    /// The secret service of this moment, which the bus starts if it can. Only gnome-keyring has both
+    /// names.
+    pub(crate) fn keyring(&mut self) -> Result<Found, Refusal> {
+        let [secrets, gnome] = DESTINATIONS;
+        let mut owner = self.owner(secrets)?;
+        if owner.is_none() {
+            let started = self.ask_bus("StartServiceByName", &(secrets, 0u32))?;
+            if let Some(error) = started.error_name {
+                return Ok(Found::Missing(error));
             }
+            owner = self.owner(secrets)?;
         }
-        Err(Refusal::denied())
+        Ok(match owner {
+            Some(owner) if self.owner(gnome)?.as_ref() == Some(&owner) => Found::Gnome(owner),
+            _ => Found::Other,
+        })
+    }
+
+    fn owner(&mut self, name: &str) -> Result<Option<String>, Refusal> {
+        let reply = self.ask_bus("GetNameOwner", &name)?;
+        // Without an owner, the answer is an error.
+        match reply.error_name {
+            Some(_) => Ok(None),
+            None => values::read(&reply).map(Some),
+        }
+    }
+
+    fn ask_bus<B: serde::Serialize + DynamicType>(
+        &mut self,
+        member: &str,
+        body: &B,
+    ) -> Result<Message, Refusal> {
+        let call = Built::method_call("/org/freedesktop/DBus", member)
+            .destination("org.freedesktop.DBus")
+            .interface("org.freedesktop.DBus")
+            .build(body)
+            .map_err(|_| Refusal::malformed())?;
+        self.answer(&call)
     }
 
     /// Lets a path of the client pass only when it is, letter by letter,

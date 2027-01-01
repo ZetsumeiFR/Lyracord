@@ -60,7 +60,7 @@ impl Shared {
 #[derive(Clone)]
 pub struct PluginServices(Arc<Owner>);
 
-struct Owner(Arc<Shared>);
+struct Owner(Arc<Shared>, File);
 
 impl std::ops::Deref for Owner {
     type Target = Shared;
@@ -79,24 +79,37 @@ impl PluginServices {
             OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
+        disk::remove_unfinished(&dir);
         let shared = Arc::new(Shared::default());
-        for id in ids {
-            match disk::preload(&directory, id) {
-                Ok(account) => {
-                    shared.lock().accounts.insert(id.clone(), account);
-                }
-                Err(_) => {
-                    shared.lock().failures.insert(id.clone());
-                }
-            }
-        }
         let worker = Arc::clone(&shared);
         thread::Builder::new()
             .name("lyracord-storage".into())
             .spawn(move || {
                 write_pending(&worker, |id, values| disk::save(&dir, id, values));
             })?;
-        Ok(Self(Arc::new(Owner(shared))))
+        let services = Self(Arc::new(Owner(shared, directory)));
+        for id in ids {
+            services.add(id);
+        }
+        Ok(services)
+    }
+
+    /// Loads the account of a plugin that was found later. One that is known stays as it is.
+    pub fn add(&self, id: &PluginId) {
+        if self.0.lock().accounts.contains_key(id) {
+            return;
+        }
+        let loaded = disk::preload(&self.0.1, id);
+        let mut state = self.0.lock();
+        match loaded {
+            Ok(account) => {
+                state.accounts.entry(id.clone()).or_insert(account);
+                state.failures.remove(id);
+            }
+            Err(_) => {
+                state.failures.insert(id.clone());
+            }
+        }
     }
 
     pub fn flush(&self, timeout: Duration) -> io::Result<()> {

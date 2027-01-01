@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use lyracord_secrets::Proxy;
+use lyracord_secrets::{Keyring, Proxy, keyring};
 use support::{
     Bus, COLLECTION, Client, ITEM, LOGIN, PROPERTIES, REGULAR, SECRETS, SERVICE_PATH, answer,
     attributes, path, run, serve,
@@ -370,4 +370,32 @@ fn the_keyring_never_hears_the_regular_name_from_the_client() {
             .map(|(name, value)| (name.to_owned(), value.to_owned())),
         )
     );
+}
+
+/// The rules are only proven with gnome-keyring. Another service could come up while the client runs.
+#[test]
+fn a_keyring_that_is_not_proven_is_not_reached() {
+    let bus = Bus::start();
+    let proxy = start(&bus);
+    let mut client = Client::connect(proxy.address());
+    assert_eq!(keyring(&bus.address()).unwrap(), Keyring::Missing);
+    let (report, reports) = mpsc::channel();
+    support::serve_other_keyring(&bus, move |service, call| {
+        report.send(()).unwrap();
+        answer(service, call, &());
+        ControlFlow::Continue(())
+    });
+    assert_eq!(keyring(&bus.address()).unwrap(), Keyring::Other);
+    let denied = "org.freedesktop.DBus.Error.AccessDenied";
+    let search = client.search(&attributes(REGULAR, "1:token"));
+    assert_eq!(search.unwrap_err().0, denied);
+    assert_eq!(client.item(ITEM_PATH, "Delete", &()).unwrap_err().0, denied);
+    assert!(reports.try_recv().is_err(), "the other keyring was asked");
+}
+
+#[test]
+fn gnome_keyring_is_known_by_its_names() {
+    let bus = Bus::with_keyring();
+    assert_eq!(keyring(&bus.address()).unwrap(), Keyring::Gnome);
+    assert!(keyring("unix:path=/nonexistent/bus").is_err());
 }

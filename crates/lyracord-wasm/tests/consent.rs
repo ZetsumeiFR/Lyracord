@@ -166,7 +166,13 @@ fn duplicate_id_rejected_and_33rd_component_cannot_start() {
             .count(),
         32
     );
-    assert!(matches!(infos[32].state, PluginState::Faulted { .. }));
+    let PluginState::Faulted { reason } = &infos[32].state else {
+        panic!("{:?}", infos[32].state);
+    };
+    // Trying again or asking the author would not help.
+    let told = lyracord_wasm::failure_with_next_step(reason);
+    assert!(told.contains("Turn off another one"), "{told}");
+    assert!(!told.contains("tell its author"), "{told}");
 }
 
 /// The measurement is `benches/pipeline.rs`. On a busy computer a plugin can miss its real

@@ -232,14 +232,36 @@ pub fn message<B: serde_body::Body>(
         .unwrap()
 }
 
-/// A program on the bus that answers every call itself, until the bus ends or it says stop.
+/// A program on the bus that answers every call itself, until the bus ends or it says stop. As a secret
+/// service it also has the other name of gnome-keyring.
 pub fn serve(
     bus: &Bus,
     name: &str,
+    answer: impl FnMut(&mut Client, &Message) -> ControlFlow<()> + Send + 'static,
+) -> JoinHandle<()> {
+    match name {
+        SECRETS => serve_names(bus, &["org.gnome.keyring", SECRETS], answer),
+        name => serve_names(bus, &[name], answer),
+    }
+}
+
+/// A secret service of another kind, such as KWallet or KeePassXC.
+pub fn serve_other_keyring(
+    bus: &Bus,
+    answer: impl FnMut(&mut Client, &Message) -> ControlFlow<()> + Send + 'static,
+) -> JoinHandle<()> {
+    serve_names(bus, &[SECRETS], answer)
+}
+
+fn serve_names(
+    bus: &Bus,
+    names: &[&str],
     mut answer: impl FnMut(&mut Client, &Message) -> ControlFlow<()> + Send + 'static,
 ) -> JoinHandle<()> {
     let mut service = bus.client();
-    service.bus("RequestName", &(name, 0u32)).unwrap();
+    for name in names {
+        service.bus("RequestName", &(name, 0u32)).unwrap();
+    }
     std::thread::spawn(move || {
         loop {
             let message = service.next();

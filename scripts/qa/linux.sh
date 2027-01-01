@@ -13,7 +13,8 @@ readonly USAGE='usage: linux.sh <command>
   input [--channel-not-checked] key <key> | type <text> | click <x> <y> [button] | drag <x> <y> <x> <y> | resize <w> <h>
   channel
   separation [--leak-test]
-  webhook <text>'
+  webhook <text>
+  profile keep | profile restore | profile forget [--delete]'
 
 usage() {
   printf 'linux.sh: %s\n%s\n' "$1" "$USAGE" >&2
@@ -40,6 +41,8 @@ source "$HERE/linux-process.sh"
 source "$HERE/linux-window.sh"
 # shellcheck source=scripts/qa/linux-session.sh
 source "$HERE/linux-session.sh"
+# shellcheck source=scripts/qa/linux-profile.sh
+source "$HERE/linux-profile.sh"
 
 # Programs of the system that checks may run beside the client. Ubuntu confines notify-send to the
 # user's own session bus, so dunstify sends the test notifications.
@@ -69,6 +72,8 @@ cmd_start() {
   [[ -z $missing ]] || refuse "missing packages:$missing"
   take_control
   if [[ $(session_state) == running ]]; then refuse "already running, stop it first"; fi
+  # An empty profile would hide that the sign-in is missing.
+  if [[ -e $KEPT ]] && ! has_profile; then refuse "the profile is missing, but there is a copy: run profile restore"; fi
   if [[ -e $SESSION ]]; then
     echo "cleaning up a session that did not end properly"
     end_session || exit 1
@@ -274,6 +279,6 @@ case $command in
     (($# == 0)) || usage "$command takes no arguments"
     "cmd_$command"
     ;;
-  run | tool | shot | input | channel | separation | webhook) "cmd_$command" "$@" ;;
+  run | tool | shot | input | channel | separation | webhook | profile) "cmd_$command" "$@" ;;
   *) usage "unknown command '$command'" ;;
 esac

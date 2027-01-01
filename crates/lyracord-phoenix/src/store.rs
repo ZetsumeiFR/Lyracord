@@ -72,6 +72,30 @@ pub struct Selection {
     pub notice: Option<Notice>,
 }
 
+fn shelf(root: &Path, platform: Platform) -> Shelf {
+    Shelf {
+        platform,
+        folder: root.join(platform.folder()),
+    }
+}
+
+impl Selection {
+    /// [`Store::selection`] for a program that must not contain anything that uses the network.
+    ///
+    /// # Errors
+    /// As there.
+    pub fn read(root: &Path, platform: Platform) -> Result<Self, Error> {
+        let shelf = shelf(root, platform);
+        let state = shelf.load()?;
+        let read = |name: Option<String>| Build::read(platform, shelf.folder.join(name?));
+        Ok(Self {
+            current: read(state.current),
+            previous: read(state.previous),
+            notice: state.recovery.map(|recovery| recovery.notice()),
+        })
+    }
+}
+
 impl Store {
     /// A store in `root`, which is created by the first fetch.
     pub fn new(root: impl Into<PathBuf>) -> Self {
@@ -82,10 +106,7 @@ impl Store {
     }
 
     fn shelf(&self, platform: Platform) -> Shelf {
-        Shelf {
-            platform,
-            folder: self.root.join(platform.folder()),
-        }
+        shelf(&self.root, platform)
     }
 
     /// The current and the previous build. Changes nothing on disk.
@@ -93,14 +114,7 @@ impl Store {
     /// # Errors
     /// Fails when the store cannot be read. A store that does not exist yet is empty.
     pub fn selection(&self, platform: Platform) -> Result<Selection, Error> {
-        let shelf = self.shelf(platform);
-        let state = shelf.load()?;
-        let read = |name: Option<String>| Build::read(platform, shelf.folder.join(name?));
-        Ok(Selection {
-            current: read(state.current),
-            previous: read(state.previous),
-            notice: state.recovery.map(|recovery| recovery.notice()),
-        })
+        Selection::read(&self.root, platform)
     }
 
     /// The complete builds for `platform`, highest version first. A damaged one is left out, and

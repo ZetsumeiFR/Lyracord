@@ -9,6 +9,7 @@ gets only what the user agreed to.
 - [plugin.toml](#plugintoml)
 - [Events](#events)
 - [Settings, storage and the log](#settings-storage-and-the-log)
+- [Loading it into Discord](#loading-it-into-discord)
 - [Limits](#limits)
 - [When something goes wrong](#when-something-goes-wrong)
 - [What is not possible](#what-is-not-possible)
@@ -102,13 +103,8 @@ of every setting and both ends of every range, turns the plugin off and on, and 
 each event. It says `OK`, or the reason why the plugin would not run. It also compiles the source, to
 notice when `plugin.wasm` is an old build.
 
-The finished plugin is two files, `plugin.toml` and `plugin.wasm`. They go into a folder named like the
-id, here `shout`, and nothing else is needed there:
-
-- Linux: `~/.local/share/lyracord/plugins/shout/`, or below `$XDG_DATA_HOME` when that is set
-- macOS: `~/Library/Application Support/Lyracord/plugins/shout/`
-
-This version of Lyracord can check a plugin but not load it into Discord yet.
+The finished plugin is two files, `plugin.toml` and `plugin.wasm`.
+[Loading it into Discord](#loading-it-into-discord) says where they go.
 
 `check` also works on a finished plugin without its source. Then it cannot see an event method that
 lacks its permission; Lyracord never calls such a method.
@@ -297,6 +293,55 @@ them all, because its events are made up. `println!` goes nowhere.
 **Tests** with `cargo test` run without Lyracord. There, settings are `None`, storage refuses, and the
 log goes to standard error. The project that `new` creates has an example.
 
+## Loading it into Discord
+
+The two files go into a folder named like the id, in the folder `plugins` of Lyracord. Nothing else is
+needed there, and links are refused. On Linux, when `XDG_DATA_HOME` is not set:
+
+```sh
+mkdir -p ~/.local/share/lyracord/plugins/shout
+cp plugin.toml plugin.wasm ~/.local/share/lyracord/plugins/shout/
+```
+
+On macOS:
+
+```sh
+mkdir -p ~/Library/"Application Support"/Lyracord/plugins/shout
+cp plugin.toml plugin.wasm ~/Library/"Application Support"/Lyracord/plugins/shout/
+```
+
+Then turn it on:
+
+```sh
+lyracord plugin enable shout
+```
+
+This shows the plugin's name, author, version, permissions and the hash of `plugin.wasm`, and asks for your
+consent. The consent is for this one file: after every new build, copy both files and run the command again.
+Without a terminal for the question and the answer it refuses, unless `--accept` names the hash of the file.
+
+Whatever a plugin says about itself is shown in quotation marks, as one text without line breaks, invisible
+characters or quotation marks of its own. A name has up to 60 characters there, a description 300.
+
+Discord started with `lyracord launch` notices a plugin that you turn on or off, and a changed setting,
+within a few seconds. Only a file that it has already loaded stays until the next start; the command says so.
+
+`lyracord plugin list` shows all plugins, and `lyracord plugin disable shout` turns this one off. What the
+running client made of each plugin is in `status.json`, in the folder above `plugins`:
+
+| State | Meaning |
+|---|---|
+| `enabled` | It runs. It gets the events of the sites that Lyracord finds in this version of Discord |
+| `disabled` | It is off |
+| `enabling` | It is being prepared. This can take some seconds after a change |
+| `unavailable` | It cannot run now. The reason says what to do |
+| `faulted` | It failed. The reason is beside it; see below |
+
+For a folder with many entries that are no plugins, it lists 20 and counts the rest in
+`third_party_unlisted`.
+
+To remove a plugin, turn it off and delete its folder.
+
 ## Limits
 
 | What | Limit |
@@ -331,6 +376,22 @@ time, is not tried again until the file changes or the user asks for it.
 | `crashed` | The log above it shows the panic and its line |
 | `needed more than 16 MiB of memory` | Keep less, and build large texts in parts |
 | `component compilation limit` | Split the named part, or use a smaller dependency |
+
+In Discord the same reasons are in `status.json`, and these besides:
+
+| Reason | What to do |
+|---|---|
+| `needs your consent` | Run `lyracord plugin enable <id>`. The file is new or changed |
+| `needs your permission` | The same. The plugin asks for more than you agreed to |
+| `an earlier file of this plugin is loaded` | Restart Discord |
+| `32 plugins of other authors are on already` | Turn off another one, then turn this one off and on again |
+| `not ready in Discord` | Nothing. Lyracord does not find a required site in this version of Discord; the plugin starts when a later version of Lyracord does |
+| `failed before` | The file could not be prepared and is not tried again. Use another file, or run `lyracord plugin enable <id>` |
+| `was stopped from outside or took too long` | Restart Discord; the computer was busy |
+| `Install Lyracord again` | The program that prepares plugins is missing or damaged. Everything else of Lyracord works |
+| `plugin.toml and plugin.wasm of one version` | Build again and copy both files |
+| `its id belongs to a plugin of Lyracord` | Choose another id |
+| `left out during the recovery` | Discord did not start well before. Quit it and run `lyracord launch --normal` |
 
 ## What is not possible
 

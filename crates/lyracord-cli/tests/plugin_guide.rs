@@ -1,11 +1,14 @@
 //! `docs/plugins.md`, followed literally. Its Rust blocks are doc tests of `lyracord-sdk`.
 
 mod author;
+#[path = "terminal/mod.rs"]
+mod terminal;
 use std::fmt::Write;
 use std::path::Path;
 use std::process::Command;
 
-use author::{Author, run};
+use author::{Author, Said};
+use terminal::Terminal;
 
 const GUIDE: &str = include_str!("../../../docs/plugins.md");
 
@@ -51,7 +54,15 @@ fn file(block: &Block) -> Option<&str> {
 #[test]
 fn the_commands_and_files_lead_to_a_passing_check() {
     let mut script = String::from("set -euo pipefail\n");
+    let other_system = if cfg!(target_os = "macos") {
+        "needed there, and links are refused. On Linux, when `XDG_DATA_HOME` is not set:"
+    } else {
+        "On macOS:"
+    };
     for block in blocks() {
+        if block.before == other_system {
+            continue;
+        }
         if block.language == "sh" {
             script += &block.text;
         } else if let Some(file) = file(&block) {
@@ -69,6 +80,8 @@ fn the_commands_and_files_lead_to_a_passing_check() {
         "src/lib.rs",
         "plugin build",
         "plugin check",
+        "plugins/shout/",
+        "plugin enable",
     ] {
         assert!(script.contains(part), "the guide lost {part}: {script}");
     }
@@ -77,11 +90,32 @@ fn the_commands_and_files_lead_to_a_passing_check() {
     let program = Path::new(env!("CARGO_BIN_EXE_lyracord")).parent().unwrap();
     let mut path = vec![program.to_owned()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let said = run(Command::new("bash")
-        .args(["-c", &script])
+    // The guide writes into the home folder, so this is one of its own. Rust stays where it is.
+    let home = tempfile::tempdir().unwrap();
+    let real = std::env::home_dir().unwrap();
+    let mut bash = Command::new("bash");
+    for (name, folder) in [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")] {
+        let folder = std::env::var_os(name).unwrap_or_else(|| real.join(folder).into());
+        bash.env(name, folder);
+    }
+    bash.args(["-c", &script])
         .env("PATH", std::env::join_paths(path).unwrap())
-        .current_dir(author.path("")));
-    said.accepts(&["became \"HELLO FROM LYRACORD PLUGIN CHECK!\"", "OK"]);
+        .env("HOME", home.path())
+        .env_remove("XDG_DATA_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LYRACORD_HOME")
+        .env("CARGO_TARGET_DIR", author::target())
+        .current_dir(author.path(""));
+    let mut terminal = Terminal::start(bash, 80);
+    terminal.type_in("y\n");
+    let (ok, out, err) = terminal.end();
+    let said = Said { ok, out, err };
+    said.accepts(&[
+        "became \"HELLO FROM LYRACORD PLUGIN CHECK!\"",
+        "OK",
+        "read, change and stop new messages",
+        "shout is on. It starts with Discord.",
+    ]);
 }
 
 #[test]

@@ -40,6 +40,33 @@ pub struct Recovery {
     pub withdrawn: BTreeSet<String>,
 }
 
+impl Recovery {
+    /// Without paths and without anything from the files, for places that must not hold private data.
+    pub fn summary(&self) -> &'static str {
+        "the settings file is missing or damaged; its backup is used, without the last change and \
+         without the permissions of third-party plugins"
+    }
+}
+
+impl SettingsError {
+    /// As [`Recovery::summary`].
+    pub fn summary(&self) -> &'static str {
+        match self {
+            Self::Damaged { .. } => {
+                "both settings files are damaged and not used; at a start every plugin is off then"
+            }
+            Self::NewerSchema { .. } => {
+                "the settings were written by a newer Lyracord and are not used"
+            }
+            Self::Busy { .. } => "another Lyracord process is saving settings",
+            Self::WriteProtected { .. } => "the settings file is write-protected",
+            Self::Setting(_) => "a setting does not have a valid value",
+            Self::Io { .. } => "the settings file cannot be read or written",
+            Self::NotDurable { .. } => "the settings were saved, but a power cut could undo it",
+        }
+    }
+}
+
 impl fmt::Display for Recovery {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {

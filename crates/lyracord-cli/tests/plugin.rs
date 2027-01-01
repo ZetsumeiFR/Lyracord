@@ -72,7 +72,7 @@ fn every_event_setting_storage_and_the_log_work_through_the_sdk() {
     author.write("complete/plugin.toml", include_str!("author/complete.toml"));
     let said = author.build_and_check("complete");
     said.accepts(&[
-        "enabled: true 3 loud \"quoted\" and\\slashed; unknown None; wrong type None",
+        "enabled: true 3 loud 'quoted' and\\slashed; unknown None; wrong type None",
         "storage: None, then Some([1, 2, 3]), then None; too much refused: true",
         "message-send: \"Hello from lyracord plugin check\" became \"new in 1: Hello",
         "message-edit: \"Hello from lyracord plugin check\" became \"edit in 1: Hello",
@@ -137,7 +137,11 @@ fn the_reason_of_a_failing_plugin_is_shown() {
         let said = author.build_and_check("failing");
         said.refuses(told);
         if told == "crashed" {
-            assert!(said.out.contains("no Hello from lyracord"), "{}", said.out);
+            assert!(
+                said.whole().contains("no Hello from lyracord"),
+                "{}",
+                said.out
+            );
         }
     }
 }

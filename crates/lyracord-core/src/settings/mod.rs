@@ -31,4 +31,4 @@ mod tests;
 pub use document::Settings;
 pub use edit::SettingsEdit;
 pub use error::{FileProblem, Recovery, SettingsError};
-pub use store::{Loaded, SettingsStore};
+pub use store::{Loaded, Revision, SettingsStore};

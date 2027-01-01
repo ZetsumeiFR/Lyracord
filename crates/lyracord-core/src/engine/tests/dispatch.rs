@@ -122,7 +122,9 @@ fn a_permission_withdrawn_between_two_messages_stops_the_second() {
     assert_eq!(bench.send("x"), Some("x".to_owned()));
     assert_eq!(
         bench.state("guest"),
-        unavailable("needs your permission: message-send, message-edit")
+        unavailable(
+            "needs your permission: message-send, message-edit. Run `lyracord plugin enable guest`"
+        )
     );
 }
 

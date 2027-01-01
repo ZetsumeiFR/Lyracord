@@ -84,7 +84,7 @@ fn a_third_party_plugin_waits_for_every_permission_and_a_built_in_one_does_not()
     });
     assert_eq!(
         bench.state("guest"),
-        unavailable("needs your permission: message-edit")
+        unavailable("needs your permission: message-edit. Run `lyracord plugin enable guest`")
     );
     assert_eq!(bench.state("own"), PluginState::Enabled);
     assert_eq!(journal.take(), [""; 0]);
