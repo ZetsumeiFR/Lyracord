@@ -92,3 +92,40 @@ pub(super) fn over_memory(pid: u32) -> io::Result<bool> {
         Ok(usage.assume_init().ri_phys_footprint > wire::MEMORY)
     }
 }
+
+/// A started helper that has not yet shown that it is the pinned one. On Linux the sealed file
+/// descriptor leaves no doubt.
+#[cfg(target_os = "linux")]
+pub(super) enum Unconfirmed {}
+
+#[cfg(target_os = "linux")]
+impl Unconfirmed {
+    pub(super) fn confirm(self, _pid: u32) -> io::Result<()> {
+        match self {}
+    }
+}
+
+/// macOS scans a new program at its path while it starts, and kills it when the file is gone
+/// before the verdict. So a private copy stays until the helper has answered.
+#[cfg(target_os = "macos")]
+pub(super) struct Unconfirmed {
+    /// Of the private copy, when there is one.
+    pub(super) directory: Option<tempfile::TempDir>,
+    pub(super) identity: super::identity::CodeHash,
+}
+
+#[cfg(target_os = "macos")]
+impl Unconfirmed {
+    /// Removes a copy and compares the code that the kernel checks in the running process
+    /// with the pinned bytes. Whatever happened to the file, a wrong program gets no input.
+    pub(super) fn confirm(self, pid: u32) -> io::Result<()> {
+        if let Some(copy) = self.directory {
+            copy.close()?;
+        }
+        if super::identity::of_process(pid)? == self.identity {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+}

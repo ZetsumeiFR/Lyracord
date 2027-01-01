@@ -165,9 +165,8 @@ permission.
   must precede digest pinning. Never consult the regular Discord installation.
 
 The client hashes the entire named executable and pins the verified bytes:
-a sealed executable fd on Linux, a private executable copy unlinked after
-spawn on Darwin. The helper receives a length and the consented bytes on stdin,
-repeats preflight, and calls `precompile_component` without instantiating or
+a sealed executable fd on Linux, the code hash of the running process on Darwin.
+The helper receives a length and the consented bytes on stdin, repeats preflight, and calls `precompile_component` without instantiating or
 executing any guest. After the system loader runs it has only standard I/O
 and a hard descriptor limit of three, with no free slot to open files/sockets.
 The environment is empty. The parent accepts only a complete build-tagged
@@ -184,5 +183,21 @@ when either pipe would block. The soft processor limit lies one second below the
 hard one, so an overrun is SIGXCPU and not a kill like any other. On Linux the
 helper's allocator tells its address-space limit, exit code 66, from a system
 without memory. On Darwin the measured footprint is the helper's own and is
-remembered too; that has not yet run on a Mac. Native Darwin signing, footprint enforcement
-and lifecycle checks are required on the Mac before shipping there.
+remembered too.
+
+Darwin cannot start a program from a descriptor. The client starts the installed
+file, waits for the build line, the helper's first output, and compares the code
+hash that the kernel enforces for the running process (`csops`) with that of the
+pinned bytes. Only after that it sends the plugin: a program that took the place
+of the helper gets no input. When an update has replaced the installed file, the
+client starts a private copy of the pinned bytes instead. Darwin scans every new
+path while the program starts and kills it when the file is gone before the
+verdict, so the copy stays until the build line. The helper therefore needs a
+signature with a SHA-256 code directory; the linker's ad-hoc one is enough. It
+also closes descriptors that its own system libraries opened.
+
+Weaker on Darwin than on Linux: the client looks at the memory every 5 ms at
+the latest, and a program that does nothing else got to 578 MiB before it was
+stopped (limit 512 MiB). A client killed while such a copy starts leaves a folder
+`/private/tmp/lyracord-helper-<pid>-...`; the next client removes it. The helper
+notices a killed client after up to 20 ms, not at once.

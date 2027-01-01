@@ -33,15 +33,18 @@ fn run() -> Result<(), i32> {
     restrict().map_err(|_| wire::INTERNAL)?;
     #[cfg(target_os = "macos")]
     crate::darwin::guard().map_err(|_| wire::INTERNAL)?;
+    // The first line tells the client that this program runs. It waits for that on macOS.
+    let mut out = io::stdout();
+    out.write_all(wire::BUILD.as_bytes())
+        .and_then(|_| out.flush())
+        .map_err(|_| wire::INTERNAL)?;
     let mut n = [0; 4];
     let mut input = io::stdin().lock();
     input.read_exact(&mut n).map_err(|_| wire::INTERNAL)?;
     let n = u32::from_be_bytes(n) as usize;
     if n == 0 {
-        let mut out = io::stdout().lock();
         return out
-            .write_all(wire::BUILD.as_bytes())
-            .and_then(|_| out.write_all(&5u32.to_be_bytes()))
+            .write_all(&5u32.to_be_bytes())
             .and_then(|_| out.write_all(b"READY"))
             .and_then(|_| out.flush())
             .map_err(|_| wire::INTERNAL);
@@ -80,9 +83,7 @@ fn run() -> Result<(), i32> {
     if artifact.is_empty() || artifact.len() > wire::ARTIFACT_LIMIT {
         return Err(wire::RESOURCES);
     }
-    let mut out = io::stdout().lock();
-    out.write_all(wire::BUILD.as_bytes())
-        .and_then(|_| out.write_all(&(artifact.len() as u32).to_be_bytes()))
+    out.write_all(&(artifact.len() as u32).to_be_bytes())
         .and_then(|_| out.write_all(&artifact))
         .and_then(|_| out.flush())
         .map_err(|_| wire::INTERNAL)

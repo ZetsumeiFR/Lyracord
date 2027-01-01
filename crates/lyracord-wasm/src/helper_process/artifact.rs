@@ -36,7 +36,7 @@ impl TrustedArtifact {
     pub(crate) fn load(self, engine: &Engine) -> Result<Component, SandboxError> {
         // SAFETY: Program's only constructor authenticates the complete executable
         // against the SHA-256 embedded at this client's build, and pins its exact
-        // bytes outside guest control. Only that executable, in this invocation,
+        // bytes outside guest control (on macOS: the code hash of the process). Only that executable, in this invocation,
         // writes this anonymous pipe. It calls Engine::precompile_component with
         // the shared Pulley config and never executes guest code. The complete,
         // bounded frame and build id have been checked after successful child exit.

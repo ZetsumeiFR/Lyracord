@@ -37,6 +37,57 @@ fn delivers_messages_edits_upload_and_typing() {
     eprintln!("TRACE_END_PULLEY");
 }
 
+/// Address and size of everything that is executable here, system libraries included. What only
+/// may become so does not count: on macOS that is every ordinary allocation. A process may always look at itself, so this asks nobody for a permission.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn executable_memory() -> Vec<(u64, u64)> {
+    const PROC_PIDREGIONINFO: i32 = 7;
+    let size = size_of::<libc::proc_regioninfo>() as i32;
+    let mut found = Vec::new();
+    let mut at = 0;
+    loop {
+        let mut region = std::mem::MaybeUninit::<libc::proc_regioninfo>::zeroed();
+        // SAFETY: fills exactly one record, and all its fields are integers.
+        let region = unsafe {
+            let pid = std::process::id() as i32;
+            let written = region.as_mut_ptr().cast();
+            if libc::proc_pidinfo(pid, PROC_PIDREGIONINFO, at, written, size) != size {
+                return found;
+            }
+            region.assume_init()
+        };
+        if region.pri_protection & libc::PROT_EXEC as u32 != 0 {
+            found.push((region.pri_address, region.pri_size));
+        }
+        at = region.pri_address + region.pri_size;
+    }
+}
+
+/// In a process of its own, because other tests load code meanwhile.
+#[cfg(target_os = "macos")]
+#[test]
+fn compiling_instantiating_and_executing_need_no_executable_memory() {
+    const KEY: &str = "LYRACORD_TEST_EXECUTABLE_MEMORY";
+    const NAME: &str = "compiling_instantiating_and_executing_need_no_executable_memory";
+    if std::env::var_os(KEY).is_none() {
+        let own = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture"])
+            .env(KEY, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&own.stderr);
+        assert!(own.status.success(), "{said}");
+        return;
+    }
+    // The first round loads what the system loads only when it is needed.
+    delivers_messages_edits_upload_and_typing();
+    let before = executable_memory();
+    assert!(!before.is_empty(), "the program itself is executable");
+    delivers_messages_edits_upload_and_typing();
+    assert_eq!(executable_memory(), before);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn compiling_instantiating_and_executing_never_map_executable_pages() {

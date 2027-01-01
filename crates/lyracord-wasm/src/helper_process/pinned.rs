@@ -8,13 +8,37 @@ use std::{
     path::Path,
 };
 
-/// No source pathname is reopened for execution. The only runnable copy
-/// contains exactly the bytes whose digest was pinned when the client built.
+/// Only the bytes whose digest was pinned when the client built get a plugin to compile. On
+/// Linux no pathname is opened again: a sealed copy runs. macOS can only start a path, so
+/// there `Unconfirmed` compares the running process with these bytes before it gets input.
 pub(crate) struct Program {
     #[cfg(target_os = "linux")]
     image: File,
     #[cfg(target_os = "macos")]
     image: Vec<u8>,
+    #[cfg(target_os = "macos")]
+    identity: super::identity::CodeHash,
+    #[cfg(target_os = "macos")]
+    installed: (std::path::PathBuf, Version),
+}
+
+/// Tells a file that was written again or replaced from the one that was opened.
+#[cfg(target_os = "macos")]
+#[derive(PartialEq)]
+struct Version {
+    file: (u64, u64),
+    changed: (i64, i64),
+}
+
+#[cfg(target_os = "macos")]
+impl Version {
+    fn of(meta: &std::fs::Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            file: (meta.dev(), meta.ino()),
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }
+    }
 }
 impl Program {
     pub(crate) fn open(path: &Path) -> Result<Self, SandboxError> {
@@ -31,10 +55,24 @@ impl Program {
         }
         #[cfg(target_os = "macos")]
         {
-            // Darwin has no Linux-style sealed exec fd. Materialize the
-            // authenticated, code-signed bytes in a fresh private directory
-            // and unlink at successful exec, before giving the child input.
+            // Darwin has no Linux-style sealed exec fd. So the installed file runs, and
+            // `Unconfirmed` checks afterwards what really runs. Darwin scans every new
+            // path once, which takes long when the system is busy; this path is scanned
+            // only at the first start.
+            let (path, version) = &self.installed;
+            if std::fs::symlink_metadata(path).is_ok_and(|now| Version::of(&now) == *version) {
+                return Ok(super::Launch {
+                    cmd: std::process::Command::new(path),
+                    unconfirmed: Some(super::platform::Unconfirmed {
+                        directory: None,
+                        identity: self.identity,
+                    }),
+                });
+            }
+            // An update replaced the file while this client runs. Materialize the
+            // authenticated, code-signed bytes in a fresh private directory.
             let private = tempfile::Builder::new()
+                .prefix(&format!("{COPY}{}-", std::process::id()))
                 .permissions(std::fs::Permissions::from_mode(0o700))
                 .tempdir_in("/private/tmp")
                 .map_err(|_| SandboxError::HelperUnavailable)?;
@@ -47,7 +85,10 @@ impl Program {
             drop(image);
             Ok(super::Launch {
                 cmd: std::process::Command::new(path),
-                _directory: Some(private),
+                unconfirmed: Some(super::platform::Unconfirmed {
+                    directory: Some(private),
+                    identity: self.identity,
+                }),
             })
         }
     }
@@ -105,6 +146,48 @@ impl Program {
                 SealFlags::WRITE | SealFlags::GROW | SealFlags::SHRINK | SealFlags::SEAL,
             )?;
         }
-        Ok(Self { image })
+        #[cfg(target_os = "macos")]
+        let identity = super::identity::of_file(&image).ok_or_else(invalid)?;
+        #[cfg(target_os = "macos")]
+        remove_abandoned_copies();
+        Ok(Self {
+            image,
+            #[cfg(target_os = "macos")]
+            identity,
+            #[cfg(target_os = "macos")]
+            installed: (path.to_owned(), Version::of(&meta)),
+        })
+    }
+}
+
+/// The start of a private folder's name; the client's process id follows.
+#[cfg(target_os = "macos")]
+const COPY: &str = "lyracord-helper-";
+
+/// A client that was killed in the moment of starting a helper leaves its copy. Best effort:
+/// what stays is a folder that nobody uses.
+#[cfg(target_os = "macos")]
+fn remove_abandoned_copies() {
+    use rustix::process::{Pid, geteuid, test_kill_process};
+    use std::os::unix::fs::MetadataExt;
+    for entry in std::fs::read_dir("/private/tmp")
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        let client = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(COPY)?.split('-').next()?.parse().ok())
+            .and_then(Pid::from_raw);
+        // Does not follow a link.
+        let is_ours = entry
+            .metadata()
+            .is_ok_and(|one| one.is_dir() && one.uid() == geteuid().as_raw());
+        if is_ours
+            && client.is_some_and(|pid| test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+        {
+            drop(std::fs::remove_dir_all(entry.path()));
+        }
     }
 }
