@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::{fs, mem};
 
 use lyracord_guard::records::Task;
-use lyracord_guard::{REFUSED, TASK, settings};
+use lyracord_guard::{REFUSED, TASK, apart, settings};
 
 use crate::cf::{self, CfRef};
-use crate::{keychain, links, notice, tasks, variables};
+use crate::{keychain, links, notice, tasks, variables, web};
 
 /// A function of the system and the one that takes its place, as the system's loader reads it. See `replace`.
 #[repr(C)]
@@ -72,15 +72,27 @@ extern "C" fn start() {
 }
 
 fn prepare() -> Result<(), &'static str> {
+    // Of the real environment: for this library nothing is replaced.
+    let task = std::env::var_os(TASK);
+    let package = package().ok_or("this copy does not know its own place")?;
+    if task.as_ref().is_some_and(|task| task == apart::WEB) {
+        web::turn_into_helper(&package);
+        return Err("a part of it cannot be started");
+    }
     if !keychain::is_replaced() {
         return Err("its sign-in cannot be kept apart from that of a regular Discord");
     }
     let settings = Settings::read().ok_or("this copy does not say where its data belongs")?;
-    let places = places().ok_or("this copy does not know its own place")?;
-    variables::answer(&settings.variables, &settings.hidden, &places)
+    let program = std::env::current_exe()
+        .and_then(fs::canonicalize)
+        .map_err(|_| "this copy does not know its own place")?;
+    // Before anything that could go wrong, and before whatever else this program is asked to do.
+    crate::apart::enter(&program)
+        .ok_or("this macOS does not let it be kept away from the files of a regular Discord")?;
+    let places = places(package);
+    variables::answer(&settings.variables, &settings.hidden, &places, &program)
         .ok_or("this copy does not say where its data belongs")?;
-    // Of the real environment: for this library nothing is replaced.
-    if let Some(task) = std::env::var_os(TASK) {
+    if let Some(task) = task {
         let done = task
             .to_str()
             .and_then(Task::parse)
@@ -118,14 +130,13 @@ fn load(library: &Path) {
 
 /// The names of the copy's folder. Started through a link, the client knows itself and its helpers by another one than the
 /// real one.
-fn places() -> Option<Vec<PathBuf>> {
-    let real = package()?;
-    let program = std::env::current_exe().ok()?;
-    let called = program.ancestors().nth(3).map(Path::to_path_buf);
+fn places(real: PathBuf) -> Vec<PathBuf> {
+    let program = std::env::current_exe().ok();
+    let called = program.and_then(|program| program.ancestors().nth(3).map(Path::to_path_buf));
     let called = called.filter(|called| {
         *called != real && fs::canonicalize(called).is_ok_and(|called| called == real)
     });
-    Some([real].into_iter().chain(called).collect())
+    [real].into_iter().chain(called).collect()
 }
 
 /// The folder of the copy's bundle: this library is in `Contents/Frameworks`.

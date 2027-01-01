@@ -12,7 +12,7 @@ import { hasWatchdog, watch as watchTheWatcher } from "./mac-copy-watchdog.ts";
 import { Refusal, UsageError } from "./mac-lib.ts";
 import { changes, countCrashes, describeStatus, ownCrashes, recordNames, type Surroundings } from "./mac-visit-look.ts";
 import { environment, everything, isLooking, launchLog, launchSaid, lyracord, type Place, readWatch, replace, visitIdentity, visitPlace, watchFile } from "./mac-visit-place.ts";
-import { mains, PATIENCE_MS, watch } from "./mac-visit-watch.ts";
+import { looksLately, mains, PATIENCE_MS, watch } from "./mac-visit-watch.ts";
 
 const USAGE = `usage: mac-visit.ts <command>
   prepare <debug|release>     put the built program, libraries and helper into ~/lyracord-qa/visit; starts nothing
@@ -231,7 +231,7 @@ async function main([command = "", ...args]: readonly string[]): Promise<number>
     case "watchdog": {
       const [name, pid = "", started = "", seconds = ""] = args;
       if (name !== place.name || !Number(pid) || !started || !Number(seconds)) throw new UsageError("watchdog is started by the watcher");
-      return watchTheWatcher({ ...place, ...everything(place) }, { pid: Number(pid), started }, Number(seconds), log);
+      return watchTheWatcher({ ...place, ...everything(place) }, { pid: Number(pid), started }, Number(seconds), log, looksLately(place));
     }
     default:
       throw new UsageError(`unknown command ${JSON.stringify(command)}`);

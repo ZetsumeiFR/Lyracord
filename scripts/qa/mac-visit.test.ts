@@ -124,9 +124,10 @@ test("the launcher's own short runs of the copy are not the client", () => {
   const check = { pid: 11, parent: 10, path: place.main };
   const client = { pid: 12, parent: 1, path: place.main };
   const helper = { pid: 13, parent: 12, path: `${app}/Contents/Frameworks/Helper.app/Contents/MacOS/Helper` };
-  const list = [launcher, check, client, helper, { pid: 14, parent: 1, path: "/v-other/client/x" }];
+  const web = { pid: 15, parent: 12, path: place.main };
+  const list = [launcher, check, client, helper, web, { pid: 14, parent: 1, path: "/v-other/client/x" }];
   expect(mains(list, place)).toEqual([12]);
-  expect(clients(list, place)).toEqual([client, helper]);
+  expect(clients(list, place)).toEqual([client, helper, web]);
 });
 
 describe("what the watcher sees in the running programs", () => {

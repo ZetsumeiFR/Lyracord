@@ -58,16 +58,20 @@ export async function endWatchdog(copy: Folders, watchdog: Known): Promise<void>
   rmSync(fileOf(copy), { force: true });
 }
 
-/** The body of the watchdog. Asked to end, it also stops and locks the copy: it never leaves one unwatched. */
-export async function watch(copy: Folders, script: Known, seconds: number, log: (line: string) => void): Promise<number> {
+/**
+ * The body of the watchdog. Asked to end, it also stops and locks the copy: it never leaves one unwatched. `isAwake` says whether
+ * the script still does its work: one that stands still is as good as gone, and is ended too.
+ */
+export async function watch(copy: Folders, script: Known, seconds: number, log: (line: string) => void, isAwake = () => true): Promise<number> {
   let asked = false;
   for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"] as const) process.on(signal, () => (asked = true));
   const record: Record = { pid: process.pid, started: startedAt(process.pid), script: script.pid };
   writeFileSync(qaPath(`${copy.name}/watchdog.json`, "absent"), JSON.stringify(record), { flag: "wx", mode: 0o600 });
   const end = Date.now() + (seconds + GRACE_SECONDS) * 1000;
-  while (!asked && Date.now() < end && runs(script)) await Bun.sleep(300);
+  while (!asked && Date.now() < end && runs(script) && isAwake()) await Bun.sleep(300);
   // Lock first: a program that is about to start then fails, and one that runs is not affected.
   lock(copy);
+  if (!isAwake() && runs(script)) process.kill(script.pid, "SIGKILL");
   const code = await stop(copy, log);
   rmSync(fileOf(copy), { force: true });
   return code;

@@ -25,7 +25,7 @@ pub const DISCORD: Original<'static> = Original {
     signer: Some("anchor apple generic and certificate leaf[subject.OU] = \"53Q6R32WPB\""),
 };
 
-pub const OWN: &str = "dev.lyracord.phoenix";
+pub use lyracord_guard::IDENTIFIER as OWN;
 const OWN_NAME: &str = "Lyracord Phoenix";
 
 /// What would make macOS give the copy the links, services and activities that belong to the regular client.

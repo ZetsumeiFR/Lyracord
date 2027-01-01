@@ -1,6 +1,6 @@
 // The body of a visit's watcher. It looks at the copy from before its start, without a pause, and ends it at the first
 // sign of a missing separation. A watchdog of its own ends the copy when the watcher dies, and the other way round.
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, statSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { lock, unlock } from "./mac-copy-bundle.ts";
 import { inCopy, leaveRunning, type Process, processes, responsibleFor, startedAt, stop, strangers } from "./mac-copy-processes.ts";
@@ -18,6 +18,8 @@ const RESTART_MS = 5_000;
 /** By then the client has written into its data folder. */
 const SETTLED_MS = 20_000;
 const LOOK_MS = 5_000;
+/** Longer than any look takes, also one that waits for `lsof` in vain. */
+const FROZEN_MS = 15_000;
 /** One look can fail because a program is just ending. */
 const MOST_MISSES = 2;
 
@@ -27,8 +29,11 @@ export function clients(list: readonly Process[], place: Place): Process[] {
   const launchers = new Set(inCopy(list, place.root).filter((each) => !copy.includes(each)).map(({ pid }) => pid));
   return copy.filter(({ parent }) => !launchers.has(parent));
 }
-export const mains = (list: readonly Process[], place: Place) =>
-  clients(list, place).filter(({ path }) => path === place.main).map(({ pid }) => pid);
+/** Its program also starts the helpers of the web framework, and is one of them a moment later. */
+export function mains(list: readonly Process[], place: Place): number[] {
+  const own = clients(list, place);
+  return own.filter(({ path, parent }) => path === place.main && !own.some(({ pid }) => pid === parent)).map(({ pid }) => pid);
+}
 
 const openFiles = (pids: readonly number[]) =>
   Bun.spawnSync(["/usr/sbin/lsof", "-n", "-P", "-p", pids.join(","), "-Fn"], { stdin: "ignore", timeout: LOOK_MS }).stdout.toString();
@@ -59,6 +64,15 @@ async function open(place: Place, launch: readonly string[]): Promise<void> {
 }
 const hasEnded = (place: Place) => /^launcher ended/m.test(launchSaid(place));
 
+/** For the watchdog: whether the watcher has looked lately. It writes the file first when it has let the copy start. */
+export function looksLately(place: Place): () => boolean {
+  const begun = Date.now();
+  return () => {
+    const seen = statSync(watchFile(place), { throwIfNoEntry: false })?.mtimeMs ?? begun;
+    return Date.now() - Math.max(seen, begun) < FROZEN_MS;
+  };
+}
+
 /** `launch` is the command of the launcher, or nothing for a start from the Dock. */
 export async function watch(place: Place, launch: readonly string[], log: (line: string) => void): Promise<number> {
   let signal = "";
@@ -77,6 +91,7 @@ export async function watch(place: Place, launch: readonly string[], log: (line:
     const around = surroundings();
     let isOpen = false;
     for (;;) {
+      if (isOpen) utimesSync(watchFile(place), new Date(), new Date());
       const list = processes();
       const own = clients(list, place);
       const all = inCopy(list, place.root).filter(({ path }) => path.startsWith(`${place.root}/client`)).map(({ pid }) => pid);
@@ -101,7 +116,7 @@ export async function watch(place: Place, launch: readonly string[], log: (line:
           dataFolderUnused: since > 0 && now - since > SETTLED_MS && isEmpty(place.run),
         });
       if (reason) return 1;
-      if (own.some(({ path }) => path === place.main)) {
+      if (mains(list, place).length) {
         lastSeen = now;
         since ||= now;
         if (!hasMissed) looks += 1;

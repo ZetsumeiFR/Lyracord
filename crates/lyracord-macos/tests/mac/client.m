@@ -1,13 +1,8 @@
 // Stands in for the client: asks for folders, starts programs and uses the keychain in every way the client can.
 // Never shows a dialog: macOS is told to answer with an error instead.
-#import <AppKit/AppKit.h>
-#import <Security/Security.h>
+#include "probe.h"
 #include <dlfcn.h>
-#include <fcntl.h>
-#include <spawn.h>
-#include <sys/wait.h>
 
-extern char **environ;
 #define REGULAR @"com.discord.libdiscord.storage.integrated"
 #define KEY(name) ((__bridge id)name)
 
@@ -121,13 +116,20 @@ int main(int count, char **arguments) {
   @autoreleasepool {
     SecKeychainSetUserInteractionAllowed(false);
     setvbuf(stdout, NULL, _IOLBF, 0);
+    // macOS leaves out the arguments when somebody in a sandbox opens an application, so the client that started itself
+    // again left a note.
+    const char *data = getenv("LIBDISCORD_DATA_DIR");
+    NSString *note = [@(data ? data : "/nonexistent") stringByAppendingString:@"/restarted"];
+    if (count == 1 && [NSFileManager.defaultManager removeItemAtPath:note error:NULL]) return main(3, (char *[]){arguments[0], "app", "5"});
     for (int i = 1; i < count; i++) {
+      int taken = probe(arguments + i);
+      if (taken) { i += taken - 1; continue; }
       NSString *step = @(arguments[i]);
       if ([step isEqual:@"forms"]) forms();
       if ([step isEqual:@"attacks"]) attacks();
       if ([step isEqual:@"variables"]) variables();
       if ([step isEqual:@"hooks"]) hooks();
-      if ([step isEqual:@"read"]) read_it("read", with(request(REGULAR), @{KEY(kSecReturnData): @YES}));
+      if ([step isEqual:@"read-record"]) read_it("read", with(request(REGULAR), @{KEY(kSecReturnData): @YES}));
       if ([step isEqual:@"delete"]) say("delete", delete((__bridge CFDictionaryRef)request(REGULAR)));
       if ([step isEqual:@"dlsym"]) {
         void *security = dlopen("/System/Library/Frameworks/Security.framework/Security", RTLD_NOW);
@@ -160,10 +162,11 @@ int main(int count, char **arguments) {
       }
       if ([step isEqual:@"restart"]) {
         // As the client does it: macOS opens the bundle again, and this process ends.
+        [NSFileManager.defaultManager createDirectoryAtPath:note.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:NULL];
+        [NSFileManager.defaultManager createFileAtPath:note contents:nil attributes:nil];
         NSWorkspaceOpenConfiguration *again = [NSWorkspaceOpenConfiguration configuration];
         again.createsNewApplicationInstance = YES;
         again.activates = NO;
-        again.arguments = @[@"app", @(arguments[i + 1])];
         dispatch_semaphore_t opened = dispatch_semaphore_create(0);
         [NSWorkspace.sharedWorkspace openApplicationAtURL:NSBundle.mainBundle.bundleURL configuration:again completionHandler:^(NSRunningApplication *app, NSError *error) { dispatch_semaphore_signal(opened); }];
         dispatch_semaphore_wait(opened, DISPATCH_TIME_FOREVER);
@@ -176,7 +179,7 @@ int main(int count, char **arguments) {
         NSString *how = @(arguments[i + 1]);
         // For the launcher, which has to know this process before it ends.
         if ([how isEqual:@"again"]) {
-          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ main(3, (char *[]){arguments[0], "restart", "5"}); });
+          dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ main(2, (char *[]){arguments[0], "restart"}); });
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
           if ([how hasPrefix:@"signal"]) kill(getpid(), [how substringFromIndex:6].intValue);

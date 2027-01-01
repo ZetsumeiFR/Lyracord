@@ -3,6 +3,7 @@
 
 #![cfg(target_os = "macos")]
 
+mod apart;
 mod support;
 
 use std::ffi::OsString;
@@ -12,7 +13,7 @@ use std::process::{Command, Output};
 
 use lyracord_core::copy::PROGRAM;
 use lyracord_core::paths::Paths;
-use lyracord_guard::{BACKGROUND, QA_KEYCHAIN, QA_REFUSE, REFUSED, TASK};
+use lyracord_guard::{BACKGROUND, QA_HOME, QA_KEYCHAIN, QA_REFUSE, REFUSED, TASK};
 use lyracord_macos::{
     Apple, Copies, Copy, CopyError, IDENTIFIER, Source, Watch, open, program, running,
 };
@@ -44,10 +45,18 @@ impl Place {
             place.security(&[action, "-p", "invented"]);
         }
         place.regular("add");
+        fs::create_dir(place.home()).unwrap();
         for version in ["1", "2"] {
             stand_in(&place.folder.path().join(version), version);
         }
         place
+    }
+
+    /// Takes the place of the user's own home, in which a regular Discord has its files.
+    fn home(&self) -> PathBuf {
+        fs::canonicalize(self.folder.path())
+            .unwrap()
+            .join(r#"a "user" \ here"#)
     }
 
     fn keychain(&self) -> PathBuf {
@@ -94,6 +103,7 @@ impl Place {
             .env("DISCORD_LAUNCHER_PATH", "/users/launcher")
             .env("KEPT", "kept")
             .env(BACKGROUND, "1")
+            .env(QA_HOME, self.home())
             .output()
             .unwrap()
     }
@@ -111,6 +121,23 @@ impl Place {
             .lines()
             .map(str::to_owned)
             .collect()
+    }
+}
+
+impl Drop for Place {
+    /// macOS remembers every application that shows itself, also when its folder is gone.
+    fn drop(&mut self) {
+        let apps = [
+            self.paths.copy().join(lyracord_core::copy::APP),
+            self.folder.path().join("1/Standin.app"),
+            self.folder.path().join("2/Standin.app"),
+        ];
+        for app in apps {
+            // Most were never started.
+            if let Ok(app) = fs::canonicalize(app) {
+                let _ = Command::new(REGISTER).arg("-u").arg(app).output();
+            }
+        }
     }
 }
 
@@ -156,7 +183,7 @@ fn no_request_reaches_the_record_of_the_regular_client() {
         assert_eq!(lines, [&FORMS[..], &ATTACKS[..]].concat());
         assert_eq!(place.regular("show"), before);
         assert_eq!(
-            place.lines(&copy, &["delete", "read", "delete"]),
+            place.lines(&copy, &["delete", "read-record", "delete"]),
             ["delete 0", "read -25300 -", "delete -25300"]
         );
         assert_eq!(place.regular("show"), before);
@@ -171,7 +198,7 @@ fn the_sign_in_follows_to_a_copy_with_another_signature() {
     place.lines(&old, &["forms"]);
     let new = place.ready("2").unwrap();
     assert!(new.lost_sign_in.is_none(), "{:?}", new.lost_sign_in);
-    assert_eq!(place.lines(&new, &["read"]), ["read 0 second"]);
+    assert_eq!(place.lines(&new, &["read-record"]), ["read 0 second"]);
     assert_eq!(place.regular("show"), before);
     let list = succeed(
         Command::new("/usr/bin/security")
@@ -194,7 +221,7 @@ fn a_locked_keychain_costs_the_sign_in_and_nothing_else() {
     let new = place.ready("2").unwrap();
     assert!(new.lost_sign_in.is_some());
     place.security(&["unlock-keychain", "-p", "invented"]);
-    assert_eq!(place.lines(&new, &["read"]), ["read -25300 -"]);
+    assert_eq!(place.lines(&new, &["read-record"]), ["read -25300 -"]);
 }
 
 #[test]

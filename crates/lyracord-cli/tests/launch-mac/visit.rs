@@ -398,6 +398,22 @@ fn when_either_of_those_who_watch_dies_the_copy_ends() {
 }
 
 #[test]
+fn a_watcher_that_stands_still_ends_the_copy() {
+    let visit = Visit::new();
+    assert_eq!(visit.step(&["launch", "--", "app", "stay"]).0, Some(0));
+    let pid = visit.file("visit-watch.json").unwrap()["pid"].to_string();
+    succeed(Command::new("/bin/kill").args(["-STOP", &pid]));
+    visit.wait_for_the_end();
+    visit.wait_for_the_lock();
+    // It is not left behind either, and the next start is possible.
+    let (code, said) = visit.run(&["status"]);
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("WATCHER DIED"), "{said}");
+    assert_eq!(visit.run(&["stop"]).0, Some(0));
+    assert_eq!(visit.step(&["launch", "--", "app", "stay"]).0, Some(0));
+}
+
+#[test]
 fn a_copy_that_nobody_watches_is_told_and_can_be_stopped() {
     let visit = Visit::new();
     assert_eq!(visit.step(&["launch", "--", "app", "stay"]).0, Some(0));

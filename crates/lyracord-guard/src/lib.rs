@@ -1,8 +1,12 @@
 //! What the guard of the client's copy on macOS decides, and what it and the launcher agree on. The guard itself is the
 //! library `lyracord-guard-library`, which only the copy loads.
 
+pub mod apart;
 pub mod records;
 pub mod rule;
+
+/// How macOS knows the copy.
+pub const IDENTIFIER: &str = "dev.lyracord.phoenix";
 
 /// The exit code of a program that was not started, because its sign-in could not be kept apart.
 pub const REFUSED: i32 = 117;
@@ -28,8 +32,12 @@ pub const TASK: &str = "LYRACORD_TASK";
 /// tests.
 pub const BACKGROUND: &str = "LYRACORD_BACKGROUND";
 
-/// Lets a guard with the feature `qa` refuse, as on a macOS that no longer lets it stand in for the keychain.
+/// Lets a guard with the feature `qa` refuse, as on a macOS that no longer lets it stand in for the keychain. With
+/// `files`, as on one that no longer has the sandbox.
 pub const QA_REFUSE: &str = "LYRACORD_QA_REFUSE";
+
+/// A guard with the feature `qa` takes this folder for the user's home when it keeps the client away from the files there.
+pub const QA_HOME: &str = "LYRACORD_QA_HOME";
 
 /// A guard with the feature `qa` uses this file in the copy's `HOME` in place of the user's keychain.
 pub const QA_KEYCHAIN: &str = "qa.keychain-db";

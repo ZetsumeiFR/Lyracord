@@ -34,14 +34,18 @@ pub fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
         let folder = tempfile::tempdir().unwrap();
-        for source in ["client.m", "regular.m", "helper.c"] {
+        for source in ["client.m", "regular.m", "helper.c", "probe.m"] {
             let name = source.split('.').next().unwrap();
             let source = format!("{SOURCES}/{source}");
             succeed(
                 Command::new("/usr/bin/clang")
                     .args(["-fobjc-arc", "-Wno-deprecated-declarations", &source, "-o"])
                     .arg(folder.path().join(name))
-                    .args(["-framework", "AppKit", "-framework", "Security"])
+                    .args(
+                        ["AppKit", "Security", "AVFoundation", "Metal"]
+                            .map(|name| ["-framework", name])
+                            .concat(),
+                    )
                     // The space that a signed program of a linker leaves is enough, as in the client.
                     .arg("-Wl,-headerpad,0x1000"),
             );
@@ -88,8 +92,12 @@ pub const STAND_IN: Original<'static> = Original {
 pub fn stand_in(folder: &Path, version: &str) -> PathBuf {
     let app = folder.join("Standin.app");
     let helper = app.join("Contents/Frameworks/Standin Helper.app");
+    let other = app.join("Contents/Helpers/Standin Probe.app");
+    let web = app.join("Contents/Frameworks/Standin Web.app");
     let bundles = [
         (&helper, ".helper", "Standin Helper", "helper"),
+        (&other, ".probe", "Standin Probe", "probe"),
+        (&web, ".helper.web", "Standin Web", "probe"),
         (&app, "", "Standin", "client"),
     ];
     for (bundle, id, name, program) in bundles {
@@ -114,7 +122,7 @@ pub fn stand_in(folder: &Path, version: &str) -> PathBuf {
         entitled.concat()
     );
     fs::write(&entitlements, text).unwrap();
-    for bundle in [&helper, &app] {
+    for bundle in [&helper, &other, &web, &app] {
         succeed(
             Command::new("/usr/bin/codesign")
                 .args([

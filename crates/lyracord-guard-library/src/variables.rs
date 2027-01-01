@@ -2,9 +2,14 @@
 
 use std::ffi::{CStr, CString, c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::OnceLock;
+
+use lyracord_guard::TASK;
+use lyracord_guard::apart::WEB;
+
+use crate::web;
 
 type Texts = *const *mut c_char;
 type Spawn = unsafe extern "C" fn(
@@ -30,6 +35,9 @@ struct Answers {
     answers: Vec<Answer>,
     /// The names of the copy's folder, each with a slash.
     places: Vec<Vec<u8>>,
+    /// The copy's program, and the variable that asks it for a web helper.
+    program: CString,
+    web: CString,
 }
 
 static ANSWERS: OnceLock<Answers> = OnceLock::new();
@@ -43,7 +51,12 @@ replace! {
 }
 
 /// From now on. `None` when a name or a value cannot be one.
-pub fn answer(variables: &[(String, String)], hidden: &[String], places: &[PathBuf]) -> Option<()> {
+pub fn answer(
+    variables: &[(String, String)],
+    hidden: &[String],
+    places: &[PathBuf],
+    program: &Path,
+) -> Option<()> {
     let text = |text: &str| CString::new(text).ok();
     let visible = variables.iter().map(|(name, value)| {
         Some(Answer {
@@ -61,7 +74,13 @@ pub fn answer(variables: &[(String, String)], hidden: &[String], places: &[PathB
     let places = places.iter();
     let places = places.map(|place| [place.as_os_str().as_bytes(), b"/"].concat());
     let places = places.collect();
-    ANSWERS.set(Answers { answers, places }).ok()
+    let known = Answers {
+        answers,
+        places,
+        program: CString::new(program.as_os_str().as_bytes()).ok()?,
+        web: text(&format!("{TASK}={WEB}"))?,
+    };
+    ANSWERS.set(known).ok()
 }
 
 /// Called at any time and from any thread, also before this library is ready.
@@ -101,11 +120,11 @@ impl Answers {
         self.places.iter().any(|place| file.starts_with(place))
     }
 
-    /// The list with the answers in it. `None` when it is too long. Takes no memory.
+    /// The list with the answers and `more` in it. `None` when it is too long. Takes no memory.
     ///
     /// # Safety
     /// `list` is a list of texts that ends with nothing.
-    unsafe fn environment(&self, list: Texts) -> Option<[*mut c_char; MOST]> {
+    unsafe fn environment(&self, list: Texts, more: &[&CStr]) -> Option<[*mut c_char; MOST]> {
         let mut new = [ptr::null_mut(); MOST];
         let mut count = 0;
         let mut add = |entry| {
@@ -115,6 +134,9 @@ impl Answers {
             count += 1;
             Some(())
         };
+        for entry in more {
+            add(entry.as_ptr().cast_mut())?;
+        }
         for answer in &self.answers {
             if let Some(entry) = &answer.entry {
                 add(entry.as_ptr().cast_mut())?;
@@ -151,8 +173,20 @@ macro_rules! spawn {
         ) -> c_int {
             // SAFETY: everything is as the caller gave it, or a new list of the same texts.
             unsafe {
-                let known = ANSWERS.get().filter(|known| known.has(file));
-                let new = known.and_then(|known| known.environment(environment));
+                let Some(known) = ANSWERS.get().filter(|known| known.has(file)) else {
+                    return $system(pid, file, actions, attributes, arguments, environment);
+                };
+                // A web helper that sets up a sandbox of its own is started by the copy's program. See `web`.
+                let helper = web::has_own_sandbox(arguments)
+                    .then(|| web::entry(CStr::from_ptr(file)))
+                    .flatten();
+                let (file, new) = match &helper {
+                    Some(helper) => (
+                        known.program.as_ptr(),
+                        known.environment(environment, &[&known.web, helper]),
+                    ),
+                    None => (file, known.environment(environment, &[])),
+                };
                 let list = new.as_ref().map_or(environment, |new| new.as_ptr());
                 $system(pid, file, actions, attributes, arguments, list)
             }
@@ -168,7 +202,7 @@ unsafe fn exec(system: Exec, file: *const c_char, arguments: *const *const c_cha
     // SAFETY: as in `spawn`.
     unsafe {
         let known = ANSWERS.get().filter(|known| known.has(file));
-        match known.and_then(|known| known.environment(*libc::_NSGetEnviron())) {
+        match known.and_then(|known| known.environment(*libc::_NSGetEnviron(), &[])) {
             Some(new) => libc::execve(file, arguments, new.as_ptr().cast()),
             None => system(file, arguments),
         }

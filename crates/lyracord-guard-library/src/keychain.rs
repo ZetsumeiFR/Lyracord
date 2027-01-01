@@ -46,7 +46,7 @@ replace! {
 /// Whether the system put these functions in place. It does not when a program may not be changed that way.
 pub fn is_replaced() -> bool {
     #[cfg(feature = "qa")]
-    if std::env::var_os(lyracord_guard::QA_REFUSE).is_some() {
+    if std::env::var_os(lyracord_guard::QA_REFUSE).is_some_and(|what| what != "files") {
         return false;
     }
     let pairs = [
@@ -251,29 +251,8 @@ fn path() -> Option<PathBuf> {
     Some(PathBuf::from(home.text()?).join(lyracord_guard::QA_KEYCHAIN))
 }
 
-/// The user's keychain, from the system's record of the user and not from `HOME`.
+/// The user's keychain.
 #[cfg(not(feature = "qa"))]
 fn path() -> Option<PathBuf> {
-    use std::ffi::{CStr, OsStr};
-
-    let mut texts = vec![0; 16 * 1024];
-    let mut found: *mut libc::passwd = ptr::null_mut();
-    // SAFETY: every place is valid and has the size that is passed, and an all-zero `passwd` is valid. The
-    // texts live until the path is made.
-    let home = unsafe {
-        let mut user: libc::passwd = std::mem::zeroed();
-        let failed = libc::getpwuid_r(
-            libc::getuid(),
-            &raw mut user,
-            texts.as_mut_ptr(),
-            texts.len(),
-            &raw mut found,
-        );
-        if failed != 0 || found.is_null() || user.pw_dir.is_null() {
-            return None;
-        }
-        CStr::from_ptr(user.pw_dir)
-    };
-    let home = PathBuf::from(OsStr::from_bytes(home.to_bytes()));
-    Some(home.join("Library/Keychains/login.keychain-db"))
+    Some(crate::user::home()?.join("Library/Keychains/login.keychain-db"))
 }
