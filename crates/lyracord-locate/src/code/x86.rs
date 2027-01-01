@@ -1,6 +1,8 @@
+mod flow;
+
 use iced_x86::{
     Code, ConditionCode, Decoder, DecoderOptions, FlowControl, Instruction as Decoded,
-    InstructionInfoFactory, Mnemonic, OpAccess, OpKind, Register as Name,
+    InstructionInfo, InstructionInfoFactory, Mnemonic, OpAccess, OpKind, Register as Name,
 };
 
 use super::{
@@ -12,9 +14,9 @@ use super::{
 pub(super) const ARGUMENTS: &[u8] = &[7, 6, 2, 1, 8, 9];
 
 /// RAX, RCX, RDX, RSI, RDI, R8 to R11: what a called function may change.
-const CHANGED_BY_CALL: u32 = 0b1111_1100_0111;
+pub(super) const CHANGED_BY_CALL: u32 = 0b1111_1100_0111;
 
-const STACK: u8 = 4;
+pub(super) const STACK: u8 = 4;
 
 pub(super) fn read(code: &[u8], start: u64) -> Vec<Instruction> {
     let mut factory = InstructionInfoFactory::new();
@@ -22,14 +24,16 @@ pub(super) fn read(code: &[u8], start: u64) -> Vec<Instruction> {
         .into_iter()
         .map(|decoded| {
             let (control, changed_by_call) = control(&decoded);
+            let info = factory.info(&decoded);
             Instruction {
                 address: decoded.ip(),
                 next: decoded.next_ip(),
                 operation: operation(&decoded),
-                changed: changed(&mut factory, &decoded) | changed_by_call,
+                changed: used(info, is_change) | changed_by_call,
                 // A called function may do anything with the flags.
                 keeps_comparison: decoded.rflags_modified() == 0 && control != Control::Call,
                 control,
+                flow: flow::flow(&decoded, info),
             }
         })
         .collect()
@@ -40,20 +44,22 @@ fn register(name: Name) -> Option<Register> {
     (name.is_gpr() && number != STACK).then_some(Register(number))
 }
 
-fn changed(factory: &mut InstructionInfoFactory, decoded: &Decoded) -> u32 {
-    factory
-        .info(decoded)
-        .used_registers()
+fn is_change(access: OpAccess) -> bool {
+    match access {
+        OpAccess::None | OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess => false,
+        OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite => {
+            true
+        }
+    }
+}
+
+/// The registers that an instruction uses in this way.
+fn used(info: &InstructionInfo, is_wanted: impl Fn(OpAccess) -> bool) -> u32 {
+    info.used_registers()
         .iter()
-        .filter(|used| match used.access() {
-            OpAccess::None | OpAccess::Read | OpAccess::CondRead | OpAccess::NoMemAccess => false,
-            OpAccess::Write
-            | OpAccess::CondWrite
-            | OpAccess::ReadWrite
-            | OpAccess::ReadCondWrite => true,
-        })
+        .filter(|used| is_wanted(used.access()))
         .filter_map(|used| register(used.register()))
-        .fold(0, |changed, register| changed | 1 << register.0)
+        .fold(0, |used, register| used | 1 << register.0)
 }
 
 /// Where the instruction leads, and the registers that a function it calls may change.

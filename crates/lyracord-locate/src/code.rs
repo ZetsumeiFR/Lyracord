@@ -1,12 +1,15 @@
-//! What instructions do, in the few terms that matter for a computed jump.
+//! What instructions do, in the few terms that matter for a computed jump and for [`crate::trace`].
 //!
 //! Each processor has a module that translates. What it does not know becomes [`Operation::Other`] with
 //! every register the instruction may change, or [`Control::Unknown`] when it may lead elsewhere.
 
 mod arm64;
+mod flow;
 mod x86;
 
 use lyracord_image::{Architecture, Function, Image};
+
+pub(crate) use flow::{Base, Flow, Meaning, Touch};
 
 /// A general register of either processor, by its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +34,8 @@ pub(crate) struct Instruction {
     /// Whether a branch behind it can still use the comparison before it.
     pub(crate) keeps_comparison: bool,
     pub(crate) control: Control,
+    /// Everything it takes and leaves. `None` when it is not known.
+    pub(crate) flow: Option<Flow>,
 }
 
 impl Instruction {
@@ -59,10 +64,7 @@ impl Instruction {
     }
 
     pub(crate) fn changed(&self) -> impl Iterator<Item = Register> {
-        let changed = self.changed;
-        (0..32)
-            .filter(move |number| changed >> number & 1 == 1)
-            .map(Register)
+        flow::Registers(self.changed.into()).iter()
     }
 }
 
@@ -201,6 +203,58 @@ pub(crate) fn arguments(image: &Image) -> impl Iterator<Item = Register> {
     .iter()
     .copied()
     .map(Register)
+}
+
+/// The registers in which a function gets fractions, and numbers that are as long as a vector.
+pub(crate) fn fractions() -> impl Iterator<Item = Register> {
+    // XMM0 to XMM7, and V0 to V7.
+    (0..8).map(|number| Register(flow::VECTORS + number))
+}
+
+/// The register with the address for a result that is too large for registers, where that is no argument.
+pub(crate) fn large_result(image: &Image) -> Option<Register> {
+    match image.architecture() {
+        Architecture::X86_64 => None,
+        // X8.
+        Architecture::Arm64 => Some(Register(8)),
+    }
+}
+
+/// The registers in which a function leaves its result, in two parts when there are two.
+pub(crate) fn results(image: &Image) -> [Register; 2] {
+    match image.architecture() {
+        // RAX and RDX.
+        Architecture::X86_64 => [Register(0), Register(2)],
+        Architecture::Arm64 => [Register(0), Register(1)],
+    }
+}
+
+/// The stack pointer, which has no number in an [`Operation`].
+pub(crate) fn stack(image: &Image) -> Register {
+    match image.architecture() {
+        Architecture::X86_64 => Register(x86::STACK),
+        Architecture::Arm64 => Register(arm64::NONE),
+    }
+}
+
+/// How far behind the stack pointer at its start a function finds arguments that had no register.
+pub(crate) fn stack_arguments(image: &Image) -> i64 {
+    match image.architecture() {
+        // The address to return to comes first.
+        Architecture::X86_64 => 8,
+        Architecture::Arm64 => 0,
+    }
+}
+
+/// The registers that a called function may leave changed.
+pub(crate) fn changed_by_call(image: &Image) -> impl Iterator<Item = Register> {
+    let changed = match image.architecture() {
+        // All vectors.
+        Architecture::X86_64 => u64::from(x86::CHANGED_BY_CALL) | 0xffff_ffff << 32,
+        // The lower half of V8 to V15 is kept.
+        Architecture::Arm64 => u64::from(arm64::CHANGED_BY_CALL) | 0xffff_00ff << 32,
+    };
+    flow::Registers(changed).iter()
 }
 
 /// Every address the piece can form, whatever path leads there. On arm64 that takes two instructions, and

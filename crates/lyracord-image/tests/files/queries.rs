@@ -335,6 +335,37 @@ fn finds_calls_from_a_function() {
 }
 
 #[test]
+fn finds_calls_to_another_library_by_name() {
+    each(|variant, fixture, image| {
+        let index = Index::new(image);
+        let (name, is_known) = match variant {
+            Variant::ElfRela | Variant::ElfRelr => ("getpid", true),
+            Variant::MachoChained => ("_getpid", true),
+            Variant::MachoRebase => ("_getpid", false),
+        };
+        let callers: Vec<_> = index
+            .calls_to_import(name)
+            .into_iter()
+            .map(|call| (fixture.owner(call.source), call.slot))
+            .collect();
+        let slots = image.import_slots(name);
+        assert_eq!(slots.len(), usize::from(is_known));
+        let expected: Vec<_> = slots
+            .iter()
+            .map(|slot| ("calls_external", Some(*slot)))
+            .collect();
+        // Mach-O code may reach the slot through a stub, which is listed as well.
+        let callers: Vec<_> = callers
+            .into_iter()
+            .filter(|(owner, _)| *owner == "calls_external")
+            .collect();
+        assert_eq!(callers, expected);
+        assert_eq!(image.import_slots("getpi"), []);
+        assert_eq!(image.import_slots(""), []);
+    });
+}
+
+#[test]
 fn finds_code_that_refers_to_a_panic_location() {
     each(|_, fixture, image| {
         let index = Index::new(image);

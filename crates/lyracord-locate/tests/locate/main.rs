@@ -4,6 +4,8 @@ mod cache;
 mod jumps;
 mod processes;
 mod resolutions;
+mod shared;
+mod shared_facts;
 /// Compiles `tests/files/program/program.rs`, as the tests of the reader do with theirs.
 #[path = "../../../lyracord-image/tests/files/support.rs"]
 #[allow(dead_code, reason = "the tests of the reader use the rest")]

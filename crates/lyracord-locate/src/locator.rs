@@ -3,22 +3,22 @@ use std::collections::BTreeMap;
 use lyracord_api::SiteId;
 use lyracord_image::{Address, Function};
 
-use crate::{Search, Unresolved};
+use crate::{Search, Subject, Unresolved};
 
-/// How one site is found.
+/// How one site is found, or one of the things that sites share.
 #[derive(Clone, Copy, Debug)]
-pub struct Locator {
-    site: SiteId,
+pub struct Locator<I = SiteId> {
+    site: I,
     version: u32,
     locate: Option<Locate>,
 }
 
 type Locate = fn(&Search<'_>) -> Result<Places, Unresolved>;
 
-impl Locator {
+impl<I: Subject> Locator<I> {
     /// `version` belongs to the answers kept in a [`Cache`](crate::Cache). The locators of this crate
     /// need not raise it: a change of the crate's own source already makes the cache search again.
-    pub const fn new(site: SiteId, version: u32, locate: Locate) -> Self {
+    pub const fn new(site: I, version: u32, locate: Locate) -> Self {
         Self {
             site,
             version,
@@ -27,7 +27,7 @@ impl Locator {
     }
 
     /// A site that is always `Missing` with the anchor `not implemented`.
-    pub const fn not_implemented(site: SiteId) -> Self {
+    pub const fn not_implemented(site: I) -> Self {
         Self {
             site,
             version: 0,
@@ -35,7 +35,7 @@ impl Locator {
         }
     }
 
-    pub const fn site(&self) -> SiteId {
+    pub const fn site(&self) -> I {
         self.site
     }
 

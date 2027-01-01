@@ -6,6 +6,7 @@
 mod children;
 mod files;
 mod recovery;
+mod runtime;
 mod start;
 mod support;
 mod third_party;

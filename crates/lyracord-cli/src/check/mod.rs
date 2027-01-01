@@ -1,4 +1,6 @@
-//! `lyracord check`: which sites a build of the client still has.
+//! `lyracord check`: which sites a build of the client still has, and what sites share of it.
+//!
+//! What is shared is shown for the one who reads it and decides nothing: a site that needs it says so itself.
 //!
 //! It always searches anew, because an answer kept from an earlier start would prove nothing.
 
@@ -9,7 +11,7 @@ use std::process::ExitCode;
 
 use lyracord_api::SiteId;
 use lyracord_image::{Architecture, Image};
-use lyracord_locate::{Locator, Resolution, Search, Site, resolve};
+use lyracord_locate::{Locator, Resolution, SHARED, Search, SharedId, Site, Subject, resolve};
 use serde::Serialize;
 use thiserror::Error;
 
@@ -23,7 +25,8 @@ const LARGEST_FILE: u64 = 2 << 30;
 pub struct Arguments {
     /// The client's program: an ELF file for x86_64 or a Mach-O file for arm64
     binary: PathBuf,
-    /// Fail only when one of these sites is not ready, such as `typing,ui`
+    /// Fail only when one of these sites is not ready, such as `typing,ui`. What is listed under `shared` is
+    /// no site: it cannot be named here and never makes the check fail
     #[arg(long, value_name = "SITES", value_delimiter = ',')]
     require: Vec<SiteId>,
     /// Print one JSON object instead of lines
@@ -45,7 +48,7 @@ enum Failure {
 /// Prints the result. The exit code is 0 when every required site is ready, 1 when one is not, and
 /// 3 when there is no answer; clap uses 2 for wrong arguments.
 pub fn execute(arguments: &Arguments, locators: &[Locator]) -> ExitCode {
-    match run(arguments, locators, &mut io::stdout().lock()) {
+    match run(arguments, locators, &SHARED, &mut io::stdout().lock()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),
         Err(failure) => {
@@ -65,6 +68,7 @@ pub fn execute(arguments: &Arguments, locators: &[Locator]) -> ExitCode {
 fn run(
     arguments: &Arguments,
     locators: &[Locator],
+    shared: &[Locator<SharedId>],
     output: &mut impl Write,
 ) -> Result<bool, Failure> {
     // Whatever has no size here is refused by the reader, with its reason.
@@ -72,14 +76,20 @@ fn run(
         return Err(Failure::TooLarge);
     }
     let image = Image::open(&arguments.binary)?;
-    let sites = resolve(&Search::new(&image), locators, None).sites;
+    let search = Search::new(&image);
+    let sites = resolve(&search, locators, None).sites;
+    let shared = resolve(&search, shared, None).sites;
     if arguments.json {
-        serde_json::to_writer(&mut *output, &Answer::new(&image, &sites))
+        serde_json::to_writer(&mut *output, &Answer::new(&image, &sites, &shared))
             .map_err(io::Error::from)?;
         writeln!(output)?;
     } else {
         for site in &sites {
             writeln!(output, "{:<12}  {site}", site.id().as_str())?;
+        }
+        writeln!(output, "shared")?;
+        for one in &shared {
+            writeln!(output, "  {:<16}  {one}", one.id().name())?;
         }
     }
     output.flush()?;
@@ -97,12 +107,26 @@ struct Answer<'a> {
     architecture: &'static str,
     /// In hexadecimal digits, or null when the file has none.
     build_id: Option<String>,
-    sites: Vec<Line<'a>>,
+    sites: Vec<SiteLine<'a>>,
+    shared: Vec<SharedLine<'a>>,
+}
+
+#[derive(Serialize)]
+struct SiteLine<'a> {
+    site: &'static str,
+    #[serde(flatten)]
+    answer: Line<'a>,
+}
+
+#[derive(Serialize)]
+struct SharedLine<'a> {
+    name: &'static str,
+    #[serde(flatten)]
+    answer: Line<'a>,
 }
 
 #[derive(Serialize)]
 struct Line<'a> {
-    site: &'static str,
     /// `ready`, `missing`, `ambiguous` or `incompatible`.
     state: &'static str,
     /// The anchor that is missing or ambiguous.
@@ -115,7 +139,7 @@ struct Line<'a> {
 }
 
 impl<'a> Answer<'a> {
-    fn new(image: &Image, sites: &'a [Site]) -> Self {
+    fn new(image: &Image, sites: &'a [Site], shared: &'a [Site<SharedId>]) -> Self {
         Self {
             schema_version: SCHEMA_VERSION,
             architecture: match image.architecture() {
@@ -125,13 +149,26 @@ impl<'a> Answer<'a> {
             build_id: image
                 .build_id()
                 .map(|id| id.iter().map(|byte| format!("{byte:02x}")).collect()),
-            sites: sites.iter().map(Line::new).collect(),
+            sites: sites
+                .iter()
+                .map(|site| SiteLine {
+                    site: site.id().as_str(),
+                    answer: Line::new(site),
+                })
+                .collect(),
+            shared: shared
+                .iter()
+                .map(|one| SharedLine {
+                    name: one.id().name(),
+                    answer: Line::new(one),
+                })
+                .collect(),
         }
     }
 }
 
 impl<'a> Line<'a> {
-    fn new(site: &'a Site) -> Self {
+    fn new<I: Subject>(site: &'a Site<I>) -> Self {
         let (state, count, reason) = match site.resolution() {
             Resolution::Ready => ("ready", None, None),
             Resolution::Missing { .. } => ("missing", None, None),
@@ -139,7 +176,6 @@ impl<'a> Line<'a> {
             Resolution::Incompatible { reason } => ("incompatible", None, Some(reason.as_str())),
         };
         Self {
-            site: site.id().as_str(),
             state,
             anchor: site.failed_anchor(),
             count,

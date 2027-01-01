@@ -59,8 +59,11 @@ mod locator;
 mod resolution;
 mod resolve;
 mod search;
+mod shared;
 mod sites;
 mod source;
+mod subject;
+mod trace;
 
 pub use cache::Cache;
 pub use jumps::{absolute_addresses, is_never_called, outside_jumps};
@@ -68,4 +71,6 @@ pub use locator::{Locator, Place, Places};
 pub use resolution::{Resolution, Unresolved, exactly_one};
 pub use resolve::{Report, Site, resolve};
 pub use search::Search;
+pub use shared::SHARED;
 pub use sites::SITES;
+pub use subject::{SharedId, Subject};

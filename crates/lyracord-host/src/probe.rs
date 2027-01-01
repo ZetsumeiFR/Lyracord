@@ -1,6 +1,7 @@
 //! Where a test can step in. The shipped library uses [`NoProbe`].
 
 use lyracord_api::{Plugin, SiteId};
+use lyracord_locate::SharedId;
 
 /// Steps of a start, in their order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,16 @@ pub trait Probe: Sync {
 
     /// Leaves the site out as if it were not in the client.
     fn is_missing(&self, _site: SiteId) -> bool {
+        false
+    }
+
+    /// The same for something that sites share.
+    fn is_shared_missing(&self, _shared: SharedId) -> bool {
+        false
+    }
+
+    /// Runs the self-test of `runtime` once the client's interface runs.
+    fn tests_runtime(&self) -> bool {
         false
     }
 

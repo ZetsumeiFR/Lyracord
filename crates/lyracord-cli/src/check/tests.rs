@@ -3,10 +3,25 @@
 use clap::Parser;
 use serde_json::{Value, json};
 
+use lyracord_locate::Unresolved;
+
 use super::*;
 
 #[path = "../../tests/fixture/mod.rs"]
 mod fixture;
+
+const SHARED: [Locator<SharedId>; 3] = [
+    Locator::new(SharedId::Allocator, 1, |search| {
+        let first = search.image().functions()[0];
+        Ok(lyracord_locate::Places::default().call("allocate", first))
+    }),
+    Locator::new(SharedId::InterfaceThread, 1, |_| {
+        Err(Unresolved::missing("dispatcher"))
+    }),
+    Locator::new(SharedId::Frame, 1, |_| {
+        Err(Unresolved::ambiguous("redraw", 2))
+    }),
+];
 
 #[derive(Parser)]
 struct Line {
@@ -23,7 +38,7 @@ fn check(arguments: &[&str]) -> (bool, String) {
     )
     .unwrap_or_else(|error| panic!("{error}"));
     let mut output = Vec::new();
-    let ready = run(&line.arguments, &fixture::SITES, &mut output).expect("an answer");
+    let ready = run(&line.arguments, &fixture::SITES, &SHARED, &mut output).expect("an answer");
     (ready, String::from_utf8(output).expect("text"))
 }
 
@@ -32,7 +47,16 @@ fn prints_one_line_for_each_site() {
     let (ready, text) = check(&[]);
     assert!(!ready);
     let lines: Vec<_> = text.lines().collect();
-    assert_eq!(lines.len(), 8, "{text}");
+    assert_eq!(lines.len(), 8 + 1 + 3, "{text}");
+    assert_eq!(
+        lines[8..],
+        [
+            "shared",
+            "  allocator         Ready",
+            "  interface-thread  Missing { anchor: \"dispatcher\" }",
+            "  frame             Ambiguous { count: 2 } for \"redraw\"",
+        ]
+    );
     for (line, expected) in lines.iter().zip([
         "message-send  Ready",
         "upload-name   Incompatible { reason: \"takes four arguments\" }",
@@ -59,6 +83,14 @@ fn gives_the_same_as_data() {
     ]) {
         assert_eq!(*site, expected);
     }
+    assert_eq!(
+        answer["shared"],
+        json!([
+            {"name": "allocator", "state": "ready"},
+            {"name": "interface-thread", "state": "missing", "anchor": "dispatcher"},
+            {"name": "frame", "state": "ambiguous", "anchor": "redraw", "count": 2},
+        ])
+    );
 }
 
 #[test]
@@ -67,5 +99,5 @@ fn only_the_required_sites_decide() {
     assert!(!check(&["--require", "message-send,typing"]).0);
     assert!(!check(&["--require", "typing"]).0);
     let (_, text) = check(&["--require", "message-send"]);
-    assert_eq!(text.lines().count(), 8, "the others are still shown");
+    assert_eq!(text.lines().count(), 12, "the others are still shown");
 }

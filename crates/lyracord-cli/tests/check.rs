@@ -15,18 +15,21 @@ fn check(arguments: &[&str]) -> Output {
 fn a_site_that_is_not_ready_exits_with_1() {
     let output = check(&[LYRACORD]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert_eq!(output.stdout.split(|byte| *byte == b'\n').count(), 8 + 1);
+    // The sites, the heading, what they share, and the end of the last line.
+    let lines = output.stdout.split(|byte| *byte == b'\n').count();
+    assert_eq!(lines, 8 + 1 + 3 + 1);
     assert_eq!(output.stderr, b"");
 
     let output = check(&["--json", "--require", "typing,ui", LYRACORD]);
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     let answer: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON");
     assert_eq!(answer["sites"].as_array().map(Vec::len), Some(8));
+    assert_eq!(answer["shared"].as_array().map(Vec::len), Some(3));
 }
 
 #[test]
 fn an_unknown_site_exits_with_2() {
-    for sites in ["typing,typo", "", "typing,"] {
+    for sites in ["typing,typo", "", "typing,", "allocator", "typing,frame"] {
         let output = check(&["--require", sites, LYRACORD]);
         assert_eq!(output.status.code(), Some(2), "{sites:?}: {output:?}");
         assert_eq!(output.stdout, b"", "{sites:?}");

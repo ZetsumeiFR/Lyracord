@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use lyracord_api::SiteId;
 use lyracord_hook::{Function, Hook, HookError, OutsideJumps, Target};
 use lyracord_image::Image;
-use lyracord_locate::{Place, Site};
+use lyracord_locate::{Place, Site, Subject};
 use thiserror::Error;
 
 use crate::Gate;
@@ -93,6 +93,9 @@ pub enum Refusal {
     Twice,
     #[error("Lyracord's code for this site failed")]
     Failed,
+    /// Found, but it did something else than it should when it was tried out.
+    #[error("{0} does not work as expected")]
+    Unproven(&'static str),
 }
 
 /// The places of a ready site as addresses in this process, so that they outlive the image.
@@ -104,7 +107,7 @@ pub struct Located {
 
 impl Located {
     /// `None` when a place is not in memory.
-    pub(crate) fn new(image: &Image, site: &Site) -> Option<Self> {
+    pub(crate) fn new<I: Subject>(image: &Image, site: &Site<I>) -> Option<Self> {
         let places = site.places().iter().map(|(name, place)| {
             let (start, length) = match place {
                 Place::Hook(function) => {
@@ -134,8 +137,9 @@ impl Located {
     /// exceptions at [`Hook::install`].
     ///
     /// # Safety
-    /// Only from a site's install function. `F` is what the function really takes and returns, proven on
-    /// the pinned build, and `detour` does nothing outside the gate of its site.
+    /// Only from a site's install function, or from `runtime`. `F` is what the function really takes and
+    /// returns, proven on the pinned build, and `detour` does nothing outside the gate of its site; one of
+    /// `runtime` contains its own code and stops every unwind of the original.
     pub unsafe fn hook<F: Function>(
         &self,
         name: &'static str,

@@ -4,6 +4,8 @@
 
 mod children;
 mod found;
+#[cfg(target_arch = "x86_64")]
+mod interface;
 
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -27,6 +29,8 @@ fn next_line(rest: &mut Vec<u8>) -> Option<String> {
             events: libc::POLLIN,
             revents: 0,
         };
+        #[cfg(target_arch = "x86_64")]
+        interface::turn();
         // SAFETY: one valid entry.
         if unsafe { libc::poll(&raw mut input, 1, 1) } == 1 {
             let mut buffer = [0; 256];
@@ -73,6 +77,13 @@ fn main() {
                 found::telemetry(3);
                 say("telemetry");
             }
+            #[cfg(target_arch = "x86_64")]
+            "dispatcher" => {
+                interface::open();
+                say("dispatcher");
+            }
+            #[cfg(target_arch = "x86_64")]
+            "interface" => say(&interface::state()),
             "children" => children::children(argument),
             "sessions" => children::sessions(argument),
             "open" => children::open(argument),

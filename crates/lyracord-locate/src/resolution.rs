@@ -1,8 +1,11 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
+use serde::{Deserialize, Serialize};
+
 /// Whether a site can be used in an image.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Resolution {
     /// Every anchor has exactly one candidate, and the search found no way into a function to hook but its
     /// entry. This is no promise that the hook engine accepts the function: it checks the instructions
@@ -17,7 +20,7 @@ pub enum Resolution {
 }
 
 /// Why a locator stopped: any [`Resolution`] but `Ready`.
-#[derive(Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Unresolved {
     pub(crate) resolution: Resolution,
     /// The anchor that failed, also where the resolution does not hold it.

@@ -206,7 +206,12 @@ impl Headers {
         let mut collector = Collector::new(layout);
         let mut coverage = PointerCoverage::Complete;
         if let Some(part) = self.chained_fixups {
-            let table = linkedit(layout, part)?;
+            let table = chained::Table {
+                address: layout
+                    .address_of_offset(FileOffset(u64::from(part.0)))
+                    .map_or(0, |address| address.0),
+                data: linkedit(layout, part)?,
+            };
             let start = self.header_address;
             if !layout.is_process() {
                 let word = |slot| u64_at(layout.bytes(slot, 8)?, 0);

@@ -6,6 +6,8 @@
 //!   does so with many short sleeps, and `=panic` panics there.
 //! - `STAND_IN_HEALTHY_MS` replaces the thirty seconds, and `STAND_IN_VERSION` the version.
 //! - `STAND_IN_ENDLESS` never finishes loading, in any program.
+//! - `STAND_IN_SELF_TEST` runs the self-test of `runtime`, and `STAND_IN_MISSING=<name>,...` leaves out
+//!   what sites share.
 //! - `STAND_IN_BUSY` keeps the engine busy after the first settings, until Lyracord has noticed it.
 //! - `STAND_IN_THREAD` starts another thread first, `STAND_IN_NO_CHILDREN` ignores their end, and
 //!   `STAND_IN_PLUGIN=hang|store` adds a plugin.
@@ -22,7 +24,8 @@ use lyracord_api::{Plugin, SiteId};
 use lyracord_core::settings::Settings;
 use lyracord_hook::Hook;
 use lyracord_host::{HostSite, Located, Options, Point, Probe, Refusal, Step};
-use lyracord_locate::{Locator, Places, Search, Unresolved, exactly_one};
+use lyracord_image::{Address, Function as Found};
+use lyracord_locate::{Locator, Places, Search, SharedId, Subject, Unresolved, exactly_one};
 
 use plugin::Extra;
 
@@ -61,14 +64,50 @@ static LOCATORS: [Locator; 8] = [
     Locator::not_implemented(SiteId::CodeBlock),
 ];
 
+static SHARED: [Locator<SharedId>; 3] = [
+    Locator::new(SharedId::Allocator, 1, |search| {
+        Ok(Places::default()
+            .call("allocate", using(search, "stand-in: how memory is made")?)
+            .call("release", using(search, "stand-in: how memory is freed")?))
+    }),
+    Locator::new(SharedId::InterfaceThread, 1, |search| {
+        let methods = text(search, "stand-in: the dispatcher methods")?;
+        Ok(Places::default()
+            .hook(
+                "hand-over",
+                using(search, "stand-in: who gets the dispatcher")?,
+            )
+            .call("post", using(search, "stand-in: how work is given")?)
+            .data("methods", methods))
+    }),
+    Locator::new(SharedId::Frame, 1, |search| {
+        Ok(Places::default()
+            .hook(
+                "queue-effect",
+                using(search, "stand-in: how a change is queued")?,
+            )
+            .call(
+                "refresh-windows",
+                using(search, "stand-in: how all is drawn anew")?,
+            ))
+    }),
+];
+
+fn text(search: &Search<'_>, text: &str) -> Result<Address, Unresolved> {
+    exactly_one("text", search.image().find(text))
+}
+
 /// The function that uses a text.
-fn user(search: &Search<'_>, text: &str) -> Result<Places, Unresolved> {
-    let text = exactly_one("text", search.image().find(text))?;
-    let users = search.index().references_to(text);
+fn using(search: &Search<'_>, wanted: &str) -> Result<Found, Unresolved> {
+    let users = search.index().references_to(text(search, wanted)?);
     let users = users
         .iter()
         .filter_map(|user| search.image().function_at(user.source));
-    Ok(Places::default().hook("function", exactly_one("function", users)?))
+    exactly_one("function", users)
+}
+
+fn user(search: &Search<'_>, text: &str) -> Result<Places, Unresolved> {
+    Ok(Places::default().hook("function", using(search, text)?))
 }
 
 static MESSAGE_SEND: HostSite = HostSite::inactive(SiteId::MessageSend);
@@ -203,6 +242,16 @@ impl Probe for Switches {
         }
     }
 
+    fn is_shared_missing(&self, shared: SharedId) -> bool {
+        switch("STAND_IN_MISSING")
+            .is_some_and(|names| names.split(',').any(|name| name == shared.name()))
+    }
+
+    fn tests_runtime(&self) -> bool {
+        static IS_ASKED: OnceLock<bool> = OnceLock::new();
+        is_set(&IS_ASKED, "STAND_IN_SELF_TEST")
+    }
+
     fn plugins(&self) -> Vec<Box<dyn Plugin>> {
         static KIND: OnceLock<Option<String>> = OnceLock::new();
         KIND.get_or_init(|| switch("STAND_IN_PLUGIN"))
@@ -258,6 +307,7 @@ extern "C" fn start() {
     let options = OPTIONS.get_or_init(|| Options {
         version: switch("STAND_IN_VERSION").map_or(env!("CARGO_PKG_VERSION"), |text| text.leak()),
         locators: &LOCATORS,
+        shared: &SHARED,
         sites: &SITES,
         healthy_after: switch("STAND_IN_HEALTHY_MS").map_or(Duration::MAX, |time| {
             Duration::from_millis(time.parse().expect("a number"))
