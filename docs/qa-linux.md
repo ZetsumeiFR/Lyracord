@@ -3,6 +3,9 @@
 `scripts/qa/linux.sh` runs the official client on a virtual display of this machine, apart from the
 user's own session. It never patches the client.
 
+**Start the client with `lyracord launch`, never by its own path:** that finds another, older sign-in of the same
+account, see "Which sign-in a start finds now" below.
+
 ## Commands
 
 | Command | What it does |
@@ -24,12 +27,11 @@ user's own session. It never patches the client.
 
 Exit codes: 1 a step failed, 2 bad usage, 3 refused. `run` and `tool` return the program's own code.
 
-A usual run:
+A usual run, after the build and the link of "With Lyracord":
 
 ```sh
-export $(cargo run --release -p lyracord-phoenix --example phoenix-store -- paths)
 scripts/qa/linux.sh start
-scripts/qa/linux.sh run --detach "$LYRACORD_TEST_ELF"   # or: run --detach lyracord launch
+scripts/qa/linux.sh run --detach lyracord launch   # with --vanilla at the end: the client without Lyracord
 scripts/qa/linux.sh stop
 ```
 
@@ -246,6 +248,10 @@ strict about it.
 **Only a start through `lyracord launch` is protected.** The client started by its own path uses the regular
 records.
 
+**How a launcher ends.** Closing the terminal, Ctrl+C, a hang-up and a sign-out of the desktop end the client too; that
+was proven with a stand-in. Only a kill by force or a crash of the launcher leaves the client running, without keyring,
+notifications and file dialogs until its next start.
+
 **Programs that the client opens** must not lose the bus when the client ends, and a browser needs its own
 passwords. `LYRACORD_BUS` holds the user's own address for them:
 
@@ -284,11 +290,12 @@ Only the user signs in. No script and no agent types credentials, scans the code
 
 The password and the QR code both end in a captcha that the client opens in a browser, because its own web
 views are off here. An official Firefox is in `~/.cache/lyracord/qa-browser`, with a profile of its own
-and a launcher, `open-link`, which opens it on the same display. The agent runs
+and a launcher, `open-link`, which opens it on the same display. After the build and the link of "With Lyracord", the
+agent runs
 
 ```sh
 scripts/qa/linux.sh start
-scripts/qa/linux.sh run --detach BROWSER="$HOME/.cache/lyracord/qa-browser/open-link" "$LYRACORD_TEST_ELF"
+scripts/qa/linux.sh run --detach BROWSER="$HOME/.cache/lyracord/qa-browser/open-link" lyracord launch
 ```
 
 checks with `status` that the client has a window and that the viewer's port is 5999, and then gives the
@@ -346,12 +353,53 @@ Do it like this, **with the user present**, and tell everyone who uses the sessi
 **The way back**, whatever went wrong: `scripts/qa/linux.sh stop`, then `scripts/qa/linux.sh profile restore`. It
 makes a new profile from the copy, compares it with what was kept, and changes the two in one step. The copy stays, and
 the profile from before is set aside as `profile-aside.<number>`, so it can be repeated. Then start the client by its
-own path, `scripts/qa/linux.sh run --detach "$LYRACORD_TEST_ELF"`, as before this change. An interrupted or failed
+own path, `scripts/qa/linux.sh run --detach "$LYRACORD_TEST_ELF"`, as before this change. **This is the only exception**
+to the rule at the top, and it is meant: only this way the client finds the old sign-in. The variable comes from
+`export $(cargo run --release -p lyracord-phoenix --example phoenix-store -- paths)`. An interrupted or failed
 command leaves the profile whole; run it again. The sign-in itself can still have ended on Discord's side: **do not
 sign out** in any copy to test something.
 
 **Only when the user says so**, after todo 31: `profile forget` lists the copies, `profile forget --delete` deletes
 them and everything set aside.
+
+### What the real client did
+
+Checked on 2027-01-01 with the official build 2.0.102204 and the user's sign-in. Nothing was typed, clicked or sent by
+a script, and no picture was taken of the signed-in client.
+
+| Question | Result |
+| --- | --- |
+| First start through `lyracord launch` | The account chooser with "Add an account", no old sign-in. The explanation came once in the terminal and once as a notification. After the user's sign-in three records exist with Lyracord's name. |
+| Restarts | Signed in again at every one of ten starts, `--vanilla` among them, and after `stop` and `start`: first screen `home`, "signed in: READY", no captcha, no access screen. |
+| The three old records | The same paths and times from before the first start until after the last one. |
+| The bus | All nine connections of the client go through the proxy. Besides the client's own tray name nothing of it is on the bus. |
+| Notification, file dialog | Work through the proxy of the running client, asked by a check and not by the client: `dunst` takes a notification and reports its end, and the portal shows its file dialog and closes it. |
+| A browser opened with the client's environment | At the session's own bus, without `LYRACORD_BUS` and the links, and still there with a working bus after the client ended, with the library and with `--vanilla`. |
+| Launcher killed | **The client goes on.** Its connections to the bus end and its log has one line about it. It shows no sign of it that a script can see. No record changes. The next start is signed in again. |
+
+**The times** are those of todo 2. With `--vanilla`, so without the slow debug library, the first screen came after 468 ms
+at a load of 4, and after 511 to 2152 ms in five starts at a load of 14 to 16. Todo 2 had 520 ms at a load of 8.
+
+**Idle use differs, and not because of the launcher**, which used no processor time in two minutes. The client used 22 to
+24% of one core while its window was visible, with and without the library, and about 0.5% while another window covered
+it. Todo 2 measured 1.7% on the friends page. So the client draws something all the time that it did not draw then; what,
+was not looked at. Resident memory was 530 MB.
+
+**Not checked**, because it needs an action in the account or another desktop: a notification of a real message, the file
+dialog from a conversation, media keys in a call (the client has no player name on the bus before), a link that is
+clicked, the tray (this session has none), and a desktop without gnome-keyring.
+
+**Which sign-in a start finds now.** The test keyring holds two for the same account:
+
+| Started by | Records | Sign-in |
+| --- | --- | --- |
+| `lyracord launch` with this change | `lyracord.libdiscord.storage.integrated` | the new one; use this |
+| `lyracord launch` from a branch without it, or the client by its own path | `com.discord.libdiscord.storage.integrated` | the old one |
+
+The name of the records decides, not the data folder. Nobody has tried the old sign-in since, so it may have ended on
+Discord's side, and a start with it writes its records again. Both use the same data folder. **So bring a branch up to
+date with this change before its next live run.** A newer launcher with the library of an older branch does not help: it
+refuses a library from other sources.
 
 ## Test server
 
