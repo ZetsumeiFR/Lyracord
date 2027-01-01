@@ -3,6 +3,9 @@
 `scripts/qa/linux.sh` runs the official client on a virtual display of this machine, apart from the
 user's own session. It never patches the client.
 
+**Start the client with `lyracord launch`, never by its own path:** that finds another, older sign-in of the same
+account, see "Which sign-in a start finds now" below.
+
 ## Commands
 
 | Command | What it does |
@@ -19,15 +22,16 @@ user's own session. It never patches the client.
 | `channel` | Opens the test channel and waits until the client shows it. |
 | `separation [--leak-test]` | Reports what the client changed in its home folder, and any data folder it used outside its private folders. |
 | `webhook <text>` | Posts a fixed text to the test channel. |
+| `profile keep`, `profile restore` | Makes a compared copy of the profile, and puts it back. Only while no session runs. Nothing is deleted. |
+| `profile forget [--delete]` | Lists the copies of the profile, or deletes them for good. |
 
 Exit codes: 1 a step failed, 2 bad usage, 3 refused. `run` and `tool` return the program's own code.
 
-A usual run:
+A usual run, after the build and the link of "With Lyracord":
 
 ```sh
-export $(cargo run --release -p lyracord-phoenix --example phoenix-store -- paths)
 scripts/qa/linux.sh start
-scripts/qa/linux.sh run --detach "$LYRACORD_TEST_ELF"   # or: run --detach lyracord launch
+scripts/qa/linux.sh run --detach lyracord launch   # with --vanilla at the end: the client without Lyracord
 scripts/qa/linux.sh stop
 ```
 
@@ -197,9 +201,9 @@ in `crates/lyracord-host/tests/stand_in`.
 
 The client keeps `LD_PRELOAD` as it was started with, so its own reports tell about Lyracord. So do the programs
 of its package, such as the crash handler, and whatever it uses to start itself again. Every other program that it
-starts, such as `xdg-open` and through it a browser, gets the variable without Lyracord's library. The library
-provides `posix_spawn`, `posix_spawnp` and `execvp` for that, the functions with which the client and its media
-library start programs.
+starts, such as `xdg-open` and through it a browser, gets the variable without Lyracord's library, and the user's
+own session bus (see below). The library provides `posix_spawn`, `posix_spawnp` and `execvp` for that, the
+functions with which the client and its media library start programs.
 
 **A program that inherits the variable anyway** loads the library, which returns at once there: no file, thread,
 output or changed setting. That holds only if the library fits:
@@ -224,17 +228,74 @@ and every start without Lyracord that the user did not ask for, is also shown as
 The client ends with `_exit`, also after a proper quit, so no exit function of the C library runs in it.
 `liblyracord.so` provides `_exit` itself for its last work.
 
+### A sign-in of its own
+
+`lyracord launch` gives the client a session bus address of its own, in `$XDG_RUNTIME_DIR/lyracord`. Behind it,
+`crates/lyracord-secrets` passes everything on and keeps the client's keyring records apart from those of a
+regular Discord: in the keyring they have `service=lyracord.libdiscord.storage.integrated`. It runs inside the
+launcher on every start, `--vanilla` and recovery included, and ends with the client and its restarts. What happens
+with which keyring is the table in `crates/lyracord-cli/src/launch/sign_in.rs`.
+
+**No start gives the client a keyring without the proxy.** Only gnome-keyring is proven. With another one, such as
+KWallet or KeePassXC, and without any, the client is cut off from the keyring and the user signs in at every start;
+`launch` says so. When there can be no proxy, the client gets no session bus at all, so no notifications or file dialogs
+of the desktop either. Beside a regular Discord it does not start with an unproven keyring. A regular Discord is looked for
+in the folders that the variables name and in the usual ones, those of Flatpak and Snap included, and a folder that
+cannot be looked at counts. It is not found when its data is elsewhere and no variable of this start says where, or
+when `HOME` is not the real home folder. The keyring is then still safe, because the left column of the table is as
+strict about it.
+
+**Only a start through `lyracord launch` is protected.** The client started by its own path uses the regular
+records.
+
+**How a launcher ends.** Closing the terminal, Ctrl+C, a hang-up and a sign-out of the desktop end the client too; that
+was proven with a stand-in. Only a kill by force or a crash of the launcher leaves the client running, without keyring,
+notifications and file dialogs until its next start.
+
+**Programs that the client opens** must not lose the bus when the client ends, and a browser needs its own
+passwords. `LYRACORD_BUS` holds the user's own address for them:
+
+| Start | `xdg-open`, `gio`, `gnome-open`, `kde-open*` | Other programs | Programs of the client's package |
+| --- | --- | --- | --- |
+| With the library | the user's bus | the user's bus | the client's bus |
+| Without it: `--vanilla`, recovery | the user's bus | the client's bus, until it ends | the client's bus |
+
+The openers also work without the library because links with their names, in the folder `lyracord-openers`, come
+first in the client's `PATH`. They lead to `lyracord`, which starts the real program in the user's environment. That
+does not need the proxy, only a folder that nobody else can change: `lyracord` in the runtime folder, else `run` or
+`run.1` to `run.9` in Lyracord's data folder, else `lyracord-<user id>` in the folder for temporary files. If none of
+them can be had, `launch` says so, and without the library an opened browser has no session bus: it starts, but without
+its saved passwords and notifications. It does not get the user's bus through the client, because then the client could
+reach the keyring too. What the desktop portal opens is started by the portal and not affected.
+
+**What the desktop sees.** The bus tells other programs the process id of the launcher, not of the client. Compared on
+a private bus with xdg-desktop-portal 1.21.1 and its GTK backend, dunst 1.12.2, and stand-ins for the tray and the
+media keys: app id, settings, file chooser, notification with its button, media keys, player state and tray icon are
+the same as without the proxy. The launcher is in the same control group, from which the portal takes the app id of a
+client that does not register one. What can differ, from the sources of the desktops:
+
+- GNOME Shell and KDE look at the process id only when a notification has no `desktop-entry`. The client sends one,
+  but it only helps when a desktop file with that name is installed.
+- GNOME's tray extension uses it for the spoken name of the icon.
+- KDE compares it with the window for the player controls in the task bar. Media keys do not use it.
+
+**Web views.** The client starts its Chromium with `--password-store=basic` (read from the program file of
+2.0.102204), so they never ask a keyring, with or without Lyracord. Nothing is lost there.
+
+**Steam's game mode.** There the client starts KWallet itself. That keyring is not proven, so no sign-in is kept there.
+
 ## Signing in
 
 Only the user signs in. No script and no agent types credentials, scans the code or clicks in the form.
 
 The password and the QR code both end in a captcha that the client opens in a browser, because its own web
 views are off here. An official Firefox is in `~/.cache/lyracord/qa-browser`, with a profile of its own
-and a launcher, `open-link`, which opens it on the same display. The agent runs
+and a launcher, `open-link`, which opens it on the same display. After the build and the link of "With Lyracord", the
+agent runs
 
 ```sh
 scripts/qa/linux.sh start
-scripts/qa/linux.sh run --detach BROWSER="$HOME/.cache/lyracord/qa-browser/open-link" "$LYRACORD_TEST_ELF"
+scripts/qa/linux.sh run --detach BROWSER="$HOME/.cache/lyracord/qa-browser/open-link" lyracord launch
 ```
 
 checks with `status` that the client has a window and that the viewer's port is 5999, and then gives the
@@ -257,6 +318,88 @@ user these steps:
 
 The agent then closes that Firefox. It is not part of the client: end only processes whose program is in
 `~/.cache/lyracord/qa-browser`. `BROWSER` is needed only when the client has to open a page.
+
+### The first start with a sign-in of its own
+
+The sign-in that the test session has is under the regular name. `lyracord launch` does not see it any more, so the
+client shows its sign-in screen once, and the launcher says why. Nothing reads, changes or removes the old records.
+Do it like this, **with the user present**, and tell everyone who uses the session that it is taken until the end:
+
+1. `scripts/qa/linux.sh stop`, then `scripts/qa/linux.sh profile keep`. Go on only after `copy proven`, or when it says
+   `there is a copy already`. That happens when these steps are begun again: the copy from the first time is the way
+   back, so go on with it. **Never use `profile forget` to get past this.** It deletes what may be the only good copy. The
+   command also refuses while a session, another live check or any program uses the profile. The copy is
+   `~/.cache/lyracord/qa-linux/profile-kept`, for this user only. It holds the sign-in **and the password of its
+   keyring**, so it never goes anywhere else.
+2. Build both with one command, see "With Lyracord", and run `scripts/qa/linux.sh start`.
+3. Note the old records. Only their paths and times are shown, no secret and no account id:
+
+   ```sh
+   keyring() { DBUS_SESSION_BUS_ADDRESS="unix:path=$HOME/.cache/lyracord/qa-linux/run/bus" gdbus call --session \
+     --dest org.freedesktop.secrets --object-path "$1" --method "$2" "${@:3}"; }
+   old_records() {
+     keyring /org/freedesktop/secrets org.freedesktop.Secret.Service.SearchItems \
+       "{'service': 'com.discord.libdiscord.storage.integrated'}" | grep -o "/org/[a-z/]*[0-9]*" | sort |
+       while read -r item; do
+         echo "$item $(keyring "$item" org.freedesktop.DBus.Properties.Get org.freedesktop.Secret.Item Modified)"
+       done
+   }
+   before=$(old_records); echo "$before"   # three lines
+   ```
+4. `scripts/qa/linux.sh run --detach BROWSER="$HOME/.cache/lyracord/qa-browser/open-link" lyracord launch`
+5. The user signs in as described above, from the SSH tunnel on.
+6. Afterwards, in the same shell, `[[ $(old_records) == "$before" ]] && echo unchanged`.
+
+**The way back**, whatever went wrong: `scripts/qa/linux.sh stop`, then `scripts/qa/linux.sh profile restore`. It
+makes a new profile from the copy, compares it with what was kept, and changes the two in one step. The copy stays, and
+the profile from before is set aside as `profile-aside.<number>`, so it can be repeated. Then start the client by its
+own path, `scripts/qa/linux.sh run --detach "$LYRACORD_TEST_ELF"`, as before this change. **This is the only exception**
+to the rule at the top, and it is meant: only this way the client finds the old sign-in. The variable comes from
+`export $(cargo run --release -p lyracord-phoenix --example phoenix-store -- paths)`. An interrupted or failed
+command leaves the profile whole; run it again. The sign-in itself can still have ended on Discord's side: **do not
+sign out** in any copy to test something.
+
+**Only when the user says so**, after todo 31: `profile forget` lists the copies, `profile forget --delete` deletes
+them and everything set aside.
+
+### What the real client did
+
+Checked on 2027-01-01 with the official build 2.0.102204 and the user's sign-in. Nothing was typed, clicked or sent by
+a script, and no picture was taken of the signed-in client.
+
+| Question | Result |
+| --- | --- |
+| First start through `lyracord launch` | The account chooser with "Add an account", no old sign-in. The explanation came once in the terminal and once as a notification. After the user's sign-in three records exist with Lyracord's name. |
+| Restarts | Signed in again at every one of ten starts, `--vanilla` among them, and after `stop` and `start`: first screen `home`, "signed in: READY", no captcha, no access screen. |
+| The three old records | The same paths and times from before the first start until after the last one. |
+| The bus | All nine connections of the client go through the proxy. Besides the client's own tray name nothing of it is on the bus. |
+| Notification, file dialog | Work through the proxy of the running client, asked by a check and not by the client: `dunst` takes a notification and reports its end, and the portal shows its file dialog and closes it. |
+| A browser opened with the client's environment | At the session's own bus, without `LYRACORD_BUS` and the links, and still there with a working bus after the client ended, with the library and with `--vanilla`. |
+| Launcher killed | **The client goes on.** Its connections to the bus end and its log has one line about it. It shows no sign of it that a script can see. No record changes. The next start is signed in again. |
+
+**The times** are those of todo 2. With `--vanilla`, so without the slow debug library, the first screen came after 468 ms
+at a load of 4, and after 511 to 2152 ms in five starts at a load of 14 to 16. Todo 2 had 520 ms at a load of 8.
+
+**Idle use differs, and not because of the launcher**, which used no processor time in two minutes. The client used 22 to
+24% of one core while its window was visible, with and without the library, and about 0.5% while another window covered
+it. Todo 2 measured 1.7% on the friends page. So the client draws something all the time that it did not draw then; what,
+was not looked at. Resident memory was 530 MB.
+
+**Not checked**, because it needs an action in the account or another desktop: a notification of a real message, the file
+dialog from a conversation, media keys in a call (the client has no player name on the bus before), a link that is
+clicked, the tray (this session has none), and a desktop without gnome-keyring.
+
+**Which sign-in a start finds now.** The test keyring holds two for the same account:
+
+| Started by | Records | Sign-in |
+| --- | --- | --- |
+| `lyracord launch` with this change | `lyracord.libdiscord.storage.integrated` | the new one; use this |
+| `lyracord launch` from a branch without it, or the client by its own path | `com.discord.libdiscord.storage.integrated` | the old one |
+
+The name of the records decides, not the data folder. Nobody has tried the old sign-in since, so it may have ended on
+Discord's side, and a start with it writes its records again. Both use the same data folder. **So bring a branch up to
+date with this change before its next live run.** A newer launcher with the library of an older branch does not help: it
+refuses a library from other sources.
 
 ## Test server
 
@@ -304,11 +447,9 @@ Still shared with a regular Discord, whatever the folder:
   client build and **the same account** on the same desktop would use the same entries; another account has
   its own. The client writes entries again at a start, so one copy can replace or, probably, remove the
   sign-in of the other. That is a conclusion from the names, not a test: it would risk the sign-in. The
-  test session has a keyring of its own. No `secrets.json` is written. **For todos 11 and 22:** the records
-  are named by the account, so separate folders do not separate the sign-in on a desktop that also has a
-  regular Discord. `lyracord launch` must not promise a separate sign-in there. `lyracord uninstall`, also
-  with `--purge`, must never remove these records, and should warn that signing out in one copy may sign
-  out the other.
+  test session has a keyring of its own. No `secrets.json` is written. `lyracord launch` keeps records of its own,
+  see "A sign-in of its own". **For todo 22:** `lyracord uninstall`, also with `--purge`, must never remove the
+  records with the regular name. Those with `service=lyracord.libdiscord.storage.integrated` are Lyracord's.
 - `$XDG_RUNTIME_DIR/discord-ipc-0` and port 6463 on 127.0.0.1. The second client takes `discord-ipc-1` and
   6464, so programs that talk to Discord reach whichever started first.
 

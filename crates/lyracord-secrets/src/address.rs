@@ -1,6 +1,7 @@
 //! Where the session bus listens.
 
 use std::{
+    ffi::OsStr,
     io,
     os::{
         linux::net::SocketAddrExt,
@@ -31,6 +32,15 @@ pub(crate) fn parse(address: &str) -> Vec<SocketAddr> {
             },
         )
         .collect()
+}
+
+/// The address of the session bus: the value of `DBUS_SESSION_BUS_ADDRESS`, or else the usual socket in the
+/// user's runtime folder.
+pub fn session_bus(variable: Option<&OsStr>, runtime: Option<&Path>) -> Option<String> {
+    match variable {
+        Some(address) => address.to_str().map(str::to_owned),
+        None => runtime.map(|folder| of(&folder.join("bus"))),
+    }
 }
 
 /// The address of a socket file.

@@ -23,12 +23,14 @@ const LAUNCH: &str = "launch.lock";
 /// Far more than eight sites need.
 const LARGEST_FILE: u64 = 64 * 1024;
 
-/// A change takes well under a millisecond, and the client's interface thread may wait for it.
-const LOCK_WAIT: Duration = Duration::from_millis(500);
+/// A change takes well under a millisecond. But on a busy computer a process can lose the processor while it
+/// holds the lock: 0.9 s were seen. Giving up turns off a site or all of Lyracord until the next start, which
+/// is worse than a client that waits. `Gate::pass` in `lyracord-host` tells where its interface thread can.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 const LOCK_RETRY: Duration = Duration::from_millis(1);
 
-/// The launcher writes the end of a client down within a millisecond.
-const END_WAIT: Duration = Duration::from_secs(1);
+/// The launcher writes the end of a client down within a millisecond, unless it has to wait for the lock.
+const END_WAIT: Duration = LOCK_WAIT.saturating_add(Duration::from_secs(1));
 
 /// Which start of the computer this is. Empty where the system does not say: then an end that
 /// nobody saw counts as a kill, not as a power cut.

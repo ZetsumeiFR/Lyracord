@@ -250,6 +250,22 @@ impl Client {
         self.wait_for(answer);
     }
 
+    /// Gives a command and returns what follows the first word of the answer.
+    #[allow(dead_code, reason = "only the tests of the launcher need it")]
+    pub fn learn(&mut self, command: &str, word: &str) -> String {
+        self.say(command);
+        loop {
+            let seen = self.lines.recv_timeout(PATIENCE).unwrap();
+            let answer = seen
+                .strip_prefix(word)
+                .map(|rest| rest.trim_start().to_owned());
+            self.seen.push(seen);
+            if let Some(answer) = answer {
+                return answer;
+            }
+        }
+    }
+
     /// Waits until a report on disk fits. Each new report is announced, so nothing is polled.
     pub fn wait_until(&mut self, home: &Home, fits: impl Fn(&Home) -> bool) {
         if !self.seen.iter().any(|line| line == "reached reported") {

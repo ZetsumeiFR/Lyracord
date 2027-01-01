@@ -2,6 +2,9 @@
 
 mod check;
 mod launch;
+mod links;
+#[cfg(target_os = "linux")]
+mod openers;
 mod plugin;
 
 use std::error::Error;
@@ -34,6 +37,10 @@ enum Command {
 }
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "linux")]
+    if let Some(code) = openers::stand_in() {
+        return code;
+    }
     let result = match Cli::parse().command {
         Command::Check(arguments) => return check::execute(&arguments, &SITES),
         Command::Launch(arguments) => return launch::execute(&arguments),

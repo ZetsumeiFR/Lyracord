@@ -124,9 +124,19 @@ fn other_programs_of_the_client_do_not_keep_the_launcher() {
 }
 
 /// Lets the client look as if it had started together with the computer.
-fn started_long_ago(installed: &Installation) {
-    let pid = installed.home.marker().run().unwrap().pid();
-    fs::write(installed.home.path("launch.lock"), format!("{pid} 0")).unwrap();
+pub fn started_long_ago(installed: &Installation) {
+    let lock = installed.home.path("launch.lock");
+    let started = Instant::now();
+    // The launcher names the client right after its start, also one without Lyracord.
+    let pid = loop {
+        let named = fs::read_to_string(&lock).unwrap();
+        if let Some((pid, _)) = named.split_once(' ') {
+            break pid.to_owned();
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never named");
+        std::thread::yield_now();
+    };
+    fs::write(lock, format!("{pid} 0")).unwrap();
 }
 
 #[test]

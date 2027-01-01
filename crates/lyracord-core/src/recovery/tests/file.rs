@@ -149,6 +149,48 @@ fn changes_from_many_threads_are_all_kept() {
     assert_eq!(named, BTreeSet::from(SiteId::ALL));
 }
 
+/// On a busy computer a process can lose the processor while it holds the lock. Giving up would turn Lyracord off.
+#[test]
+fn a_change_waits_for_a_process_that_is_held_up() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = RecoveryFile::new(folder.path());
+    file.change(|state| state.begin(1, BOOT)).unwrap();
+    let held = fs::File::open(folder.path().join("recovery.lock")).unwrap();
+    held.lock().unwrap();
+    std::thread::scope(|scope| {
+        let change = scope.spawn(|| file.change(|state| state.begin(2, BOOT)));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        held.unlock().unwrap();
+        change.join().unwrap().unwrap();
+    });
+    assert_eq!(file.load().unwrap().run().unwrap().pid(), 2);
+}
+
+/// The launcher may have to wait for the lock before it can write the end down.
+#[test]
+fn a_restarted_client_waits_as_long_as_the_launcher_may_need() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = RecoveryFile::new(folder.path());
+    file.change(|state| {
+        state.launched();
+        state.begin(1, BOOT);
+    })
+    .unwrap();
+    let held = fs::File::open(folder.path().join("recovery.lock")).unwrap();
+    held.lock().unwrap();
+    std::thread::scope(|scope| {
+        let launcher = scope.spawn(|| file.change(|state| state.end(1, End::Exit(0), BOOT)));
+        let client = scope.spawn(|| {
+            file.wait_for_end(2, BOOT).unwrap();
+            file.load().unwrap().run().unwrap().end()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(1300));
+        held.unlock().unwrap();
+        launcher.join().unwrap().unwrap();
+        assert_eq!(client.join().unwrap(), Some(End::Exit(0)));
+    });
+}
+
 #[test]
 fn one_client_at_a_time_holds_the_lock() {
     let folder = tempfile::tempdir().unwrap();

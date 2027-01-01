@@ -1,10 +1,9 @@
 //! The library that the client gets, and how.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, DirBuilder};
+use std::fs;
 use std::io::{self, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
@@ -14,6 +13,8 @@ use std::time::{Duration, Instant};
 use lyracord_build::{MARK, PREFIX};
 use lyracord_image::Image;
 use thiserror::Error;
+
+use crate::links;
 
 const LIBRARY: &str = "liblyracord.so";
 const PRELOAD: &str = "LD_PRELOAD";
@@ -75,28 +76,13 @@ fn reachable(library: PathBuf) -> Result<PathBuf, Unusable> {
     let folder = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .filter(|folder| folder.is_absolute() && is_plain(folder));
-    let linked = folder.and_then(|folder| link(&library, &folder.join("lyracord")).ok());
+    let linked = folder.and_then(|folder| {
+        let folder = folder.join("lyracord");
+        let link = folder.join(LIBRARY);
+        links::private_folder(&folder).ok()?;
+        links::link(&library, &link).ok().map(|()| link)
+    });
     linked.ok_or(Unusable::Path(library))
-}
-
-fn link(library: &Path, folder: &Path) -> io::Result<PathBuf> {
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(folder)?;
-    let link = folder.join(LIBRARY);
-    if fs::read_link(&link).is_ok_and(|target| target == library) {
-        return Ok(link);
-    }
-    // In one step, because a running client may be using the old one.
-    let unfinished = folder.join("unfinished");
-    match fs::remove_file(&unfinished) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        Ok(()) | Err(_) => {}
-    }
-    symlink(library, &unfinished)?;
-    fs::rename(&unfinished, &link)?;
-    Ok(link)
 }
 
 /// Loads the library into a process that does nothing else. There it returns at once, as in any program but

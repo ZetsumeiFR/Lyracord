@@ -3,8 +3,11 @@
 #![cfg(target_os = "linux")]
 
 mod alone;
+#[path = "../../../lyracord-secrets/tests/support/mod.rs"]
+mod keyring;
 mod library;
 mod several;
+mod sign_in;
 #[allow(dead_code, reason = "shared with the tests of lyracord-host")]
 #[path = "../../../lyracord-host/tests/stand_in/support.rs"]
 mod support;
@@ -52,7 +55,7 @@ impl Installation {
     fn new() -> Self {
         stand_ins();
         let home = Home::new();
-        for folder in ["bin", "lib", "user"] {
+        for folder in ["bin", "lib", "user", "runtime"] {
             fs::create_dir(home.path(folder)).unwrap();
         }
         copy_program(Path::new(LYRACORD), &home.path("bin/lyracord"));
@@ -69,6 +72,7 @@ impl Installation {
             .env("HOME", self.home.path("user"))
             // No notification of a test reaches a real desktop.
             .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent")
+            .env("XDG_RUNTIME_DIR", self.home.path("runtime"))
             .env_remove("XDG_CONFIG_HOME")
             .env_remove("XDG_DATA_HOME")
             .env_remove("LD_PRELOAD");

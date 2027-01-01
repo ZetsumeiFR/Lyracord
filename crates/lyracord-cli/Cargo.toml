@@ -32,12 +32,18 @@ toml.workspace = true
 wit-component = "0.264"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+lyracord-secrets = { path = "../lyracord-secrets" }
 notify-rust = "4"
 
 [dev-dependencies]
 cargo_metadata.workspace = true
 rustix = { workspace = true, features = ["pty", "termios"] }
 sha2.workspace = true
+
+# What the private bus and keyring of lyracord-secrets need, whose tests these share.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+rustix = { workspace = true, features = ["net"] }
+zbus = { version = "6.12", default-features = false, features = ["core"] }
 
 [lints]
 workspace = true

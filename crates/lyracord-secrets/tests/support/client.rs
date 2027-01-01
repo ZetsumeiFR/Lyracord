@@ -307,6 +307,8 @@ impl Client {
 
     /// Everything that the keyring knows about the records of a service.
     pub fn records(&mut self, service: &str) -> BTreeMap<String, (String, Vec<u8>)> {
+        // gnome-keyring now and then does not know SearchItems yet when it is the first call of a connection.
+        self.session();
         let items = self.search(&HashMap::from([("service", service)])).unwrap();
         items
             .into_iter()

@@ -74,6 +74,12 @@ fn main() {
                 say("telemetry");
             }
             "children" => children::children(argument),
+            "sessions" => children::sessions(argument),
+            "open" => children::open(argument),
+            "bus" => say(&format!(
+                "bus {}",
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").unwrap_or("unset".into())
+            )),
             "raw" => children::raw(),
             "fork" => {
                 let started = std::time::Instant::now();
