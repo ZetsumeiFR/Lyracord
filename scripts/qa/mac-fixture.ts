@@ -44,14 +44,37 @@ const front = () => {
 };
 const running = (pid) => existsSync(home + "/exe." + pid)
   ? { localizedName: read("exe." + pid).split("/").pop(), executableURL: { path: read("exe." + pid) },
-      launchDate: { timeIntervalSince1970: existsSync(home + "/restart") ? 1700000001 : 1700000000 } }
+      // Launch Services knows no launch time for a program started inside the sandbox.
+      launchDate: { timeIntervalSince1970: NaN } }
   : undefined;
+const size = existsSync(home + "/window-size") ? read("window-size").split("x").map(Number) : [800, 600];
+const data = (length) => {
+  const bytes = Buffer.alloc(length);
+  return { mutableBytes: bytes, base64EncodedStringWithOptions: () => bytes.toString("base64"), subdataWithRange: ([at, n]) => bytes.subarray(at, at + n) };
+};
+/** proc_bsdinfo of the running program. The file "kernel" overrides single facts. */
+const kernel = (pid) => existsSync(home + "/exe." + pid)
+  ? { result: 136, pid, micros: 0, seconds: existsSync(home + "/restart") ? 1700000001 : 1700000000, path: read("exe." + pid),
+      ...(existsSync(home + "/kernel") ? JSON.parse(read("kernel")) : {}) }
+  : { result: 0, path: "" };
 const resolve = (path) => typeof path === "string" && existsSync(path) ? require("node:fs").realpathSync(path) : path;
 const text = (value) => ({
   stringByResolvingSymlinksInPath: resolve(value),
   dataUsingEncoding: () => ({ length: value.length * 2, bytes: value }),
 });
 const $ = Object.assign(text, {
+  NSMutableData: { dataWithLength: data },
+  NSMakeRange: (...range) => range,
+  NSString: { alloc: { initWithDataEncoding: (bytes) => bytes.toString() } },
+  proc_pidinfo: (pid, flavor, _, bytes) => {
+    const facts = kernel(pid);
+    if (flavor !== 3 || !facts.result) return 0;
+    bytes.writeUInt32LE(facts.pid, 12);
+    bytes.writeBigUInt64LE(BigInt(facts.seconds), 120);
+    bytes.writeBigUInt64LE(BigInt(facts.micros), 128);
+    return facts.result;
+  },
+  proc_pidpath: (pid, bytes) => bytes.write(kernel(pid).path),
   NSWorkspace: { sharedWorkspace: { get frontmostApplication() { return { processIdentifier: front() }; } } },
   NSRunningApplication: { runningApplicationWithProcessIdentifier: running },
   NSHomeDirectory: () => home,
@@ -67,8 +90,8 @@ const $ = Object.assign(text, {
     deliver("window", option === 8 ? id / 10 : "global");
     return {};
   },
-  CGImageGetWidth: () => 1600,
-  CGImageGetHeight: () => 1200,
+  CGImageGetWidth: () => size[0] * 2,
+  CGImageGetHeight: () => size[1] * 2,
   CGColorSpaceCreateDeviceRGB: () => ({}),
   CGBitmapContextCreate: () => [],
   CGRectMake: (...rect) => rect,
@@ -86,7 +109,7 @@ const $ = Object.assign(text, {
   NSUTF16LittleEndianStringEncoding: 0,
   CGWindowListCopyWindowInfo: () => ["42", "43"].map((pid) => ({
     kCGWindowOwnerPID: Number(pid), kCGWindowNumber: Number(pid) * 10, kCGWindowLayer: 0,
-    kCGWindowBounds: { X: 100, Y: 50, Width: 800, Height: 600 },
+    kCGWindowBounds: { X: 100, Y: 50, Width: size[0], Height: size[1] },
   })),
   CGPreflightPostEventAccess: () => !existsSync(home + "/no-permission"),
   CGPreflightScreenCaptureAccess: () => !existsSync(home + "/no-permission"),

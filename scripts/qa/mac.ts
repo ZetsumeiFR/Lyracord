@@ -100,7 +100,7 @@ async function perform(command: Awaited<ReturnType<typeof prepare>>, remote: Rem
       console.log(await identify(remote, target("")));
       return 0;
     case "shot": {
-      const bytes = await takeShot(remote, target(command.session), command.masks);
+      const bytes = await takeShot(remote, target(command.session), command.masks, command.signIn);
       mkdirSync(resolve(command.file, ".."), { recursive: true });
       await Bun.write(command.file, bytes);
       console.log(`saved ${command.file}`);

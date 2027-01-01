@@ -92,6 +92,53 @@ test("the installed copy has a usable identity, but identity alone is not consen
   expect((await mac.run(repo, "input", ...session, "key", "36")).exitCode).toBe(0);
   expect(mac.delivered()).toEqual(["pid 42", "pid 42"]);
 });
+test.each([
+  ["no kernel record", { result: 0 }],
+  ["a short kernel record", { result: 100 }],
+  ["the record of another process", { pid: 43 }],
+  ["no start time", { seconds: 0 }],
+  ["a start time in the future", { seconds: 9_000_000_000 }],
+  ["impossible microseconds", { micros: 1_000_000 }],
+  ["another start time", { micros: 1000 }],
+  ["no program path", { path: "" }],
+  ["another program", { path: "/bin/sleep" }],
+  ["the regular Discord's program", { path: `/Applications/${executable}` }],
+])("refuses when the kernel reports %s", async (_, facts) => {
+  mac.frontIsCopy();
+  mac.file("kernel", JSON.stringify(facts));
+  await refused();
+});
+test("refuses when only Launch Services names another program", async () => {
+  const copy = mac.frontIsCopy();
+  mac.file("kernel", JSON.stringify({ path: copy }));
+  mac.file("exe.42", mac.file(`Applications/${executable}`, "regular", 0o755));
+  await refused();
+  expect((await mac.run(repo, "identify")).exitCode).toBe(3);
+});
+test.each([{ seconds: 0 }, { seconds: 9_000_000_000 }, { micros: 1_000_000 }])("%j gives no identity either", async (facts) => {
+  mac.frontIsCopy();
+  mac.file("kernel", JSON.stringify(facts));
+  const id = await mac.run(repo, "identify");
+  expect(id.exitCode).toBe(3);
+  expect(id.output).not.toMatch(/\d+:\d/);
+});
+test.each(["1280x800", "1280x801"])("the sign-in mask covers the QR code in a %s window", async (size) => {
+  mac.frontIsCopy();
+  mac.file("window-size", size);
+  expect((await mac.run(repo, "shot", ...session, join(mac.home, "out.png"), "sign-in")).exitCode).toBe(0);
+  const [[left, bottom, width, height]] = JSON.parse(mac.read("out.png"));
+  // The code's place in points, measured on Linux; two pixels per point here.
+  expect(left).toBeLessThanOrEqual(740 * 2);
+  expect(left + width).toBe(1280 * 2);
+  expect([bottom, height]).toEqual([0, Number(size.split("x")[1]) * 2]);
+});
+test.each(["800x600", "1281x801", "1280x799", "1710x1000"])("the sign-in mask refuses an unknown %s window before any capture", async (size) => {
+  mac.frontIsCopy();
+  mac.file("window-size", size);
+  expect((await mac.run(repo, "shot", ...session, join(mac.home, "out.png"), "sign-in")).exitCode).toBe(3);
+  expect(mac.delivered()).toEqual([]);
+  expect(existsSync(join(mac.home, "out.png"))).toBe(false);
+});
 test("a mask outside the window refuses capture", async () => {
   mac.frontIsCopy();
   expect((await mac.run(repo, "shot", ...session, join(mac.home, "out.png"), "799,0,2,1")).exitCode).toBe(3);
