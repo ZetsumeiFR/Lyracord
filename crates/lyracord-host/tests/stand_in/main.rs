@@ -8,3 +8,4 @@ mod files;
 mod recovery;
 mod start;
 mod support;
+mod third_party;

@@ -8,9 +8,13 @@ pub mod test_guests;
 #[cfg(test)]
 mod activation_tests;
 mod admission;
+mod advice;
+pub use advice::failure_with_next_step;
+mod clock;
 mod compiler;
 mod error;
 mod failures;
+mod foreign;
 mod helper_process;
 mod manifest;
 mod wire;
@@ -23,8 +27,9 @@ mod imports;
 mod services;
 #[cfg(test)]
 mod tests;
-pub use discovery::Discovery;
-pub use failures::FailureMemory;
+pub use discovery::{Discovery, Installed, PluginFiles, installed};
+pub use failures::{FailureMemory, hexadecimal};
+pub use foreign::{clean, quoted};
 pub use guest::{ComponentPlugin, RAN_TOO_LONG};
 pub use manifest::{API_VERSION, parse_manifest};
 pub use services::{LogLine, PluginServices};
@@ -44,6 +49,7 @@ struct Runtime {
     engine: Engine,
     helper: helper_process::Program,
     failures: Option<FailureMemory>,
+    clock: Arc<clock::Clock>,
     enabled: AtomicUsize,
     compilers: Arc<compiler::slots::Slots>,
     registrations: Arc<AtomicUsize>,
@@ -55,6 +61,12 @@ struct Runtime {
 /// built Lyracord, and [`Sandbox::open`] checks its content like that of an installed one.
 pub fn built_helper() -> &'static std::path::Path {
     std::path::Path::new(env!("LYRACORD_BUILT_HELPER"))
+}
+
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        self.clock.end();
+    }
 }
 
 struct WorkerPermit(Arc<AtomicUsize>);
@@ -115,21 +127,21 @@ impl Sandbox {
             engine,
             helper,
             failures,
+            clock: Arc::default(),
             enabled: AtomicUsize::new(0),
             compilers,
             registrations: Default::default(),
             #[cfg(test)]
             compiler_waiting: Default::default(),
         });
-        let weak = Arc::downgrade(&runtime);
+        let (clock, engine) = (runtime.clock.clone(), runtime.engine.clone());
         std::thread::Builder::new()
             .name("lyracord-epoch".into())
             .spawn(move || {
-                loop {
-                    std::thread::park_timeout(Duration::from_millis(2));
-                    let Some(runtime) = weak.upgrade() else { break };
-                    runtime.engine.increment_epoch();
-                }
+                clock.run(|| {
+                    std::thread::sleep(Duration::from_millis(2));
+                    engine.increment_epoch();
+                });
             })
             .map_err(|_| SandboxError::Interpreter)?;
         Ok(Self(runtime))

@@ -21,7 +21,7 @@ lyracord-locate = { path = "../lyracord-locate" }
 lyracord-phoenix = { path = "../lyracord-phoenix" }
 lyracord-plugins = { path = "../lyracord-plugins" }
 lyracord-wasm = { path = "../lyracord-wasm" }
-rustix = { workspace = true, features = ["process"] }
+rustix = { workspace = true, features = ["process", "termios"] }
 serde.workspace = true
 serde_json.workspace = true
 signal-hook = "0.4"
@@ -36,6 +36,8 @@ notify-rust = "4"
 
 [dev-dependencies]
 cargo_metadata.workspace = true
+rustix = { workspace = true, features = ["pty", "termios"] }
+sha2.workspace = true
 
 [lints]
 workspace = true

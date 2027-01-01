@@ -186,7 +186,10 @@ impl World {
             return Wish::Off;
         }
         if !self.consented(slot) {
-            return Wish::Blocked("this plugin file needs consent".into());
+            return Wish::Blocked(format!(
+                "this file needs your consent: run `lyracord plugin enable {}`",
+                slot.manifest.id
+            ));
         }
         let sites: Vec<&str> = slot
             .manifest
@@ -205,7 +208,11 @@ impl World {
             .map(|one| one.as_str())
             .collect();
         if !permissions.is_empty() {
-            return Wish::Blocked(format!("needs your permission: {}", permissions.join(", ")));
+            return Wish::Blocked(format!(
+                "needs your permission: {}. Run `lyracord plugin enable {}`",
+                permissions.join(", "),
+                slot.manifest.id
+            ));
         }
         Wish::On
     }

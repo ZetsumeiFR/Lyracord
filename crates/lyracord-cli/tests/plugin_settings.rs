@@ -67,12 +67,12 @@ fn what_does_not_exist_or_fit_is_refused_and_nothing_is_saved() {
     std::fs::create_dir_all(home.join("plugins/quiet-hours")).unwrap();
     for arguments in [
         &["enable", "quiet-hours"][..],
-        &["disable", "quiet-hours"],
         &["set", "quiet-hours", "start", "22"],
     ] {
+        // Its folder is empty.
         let (succeeded, _, errors) = run(home, arguments);
         assert!(!succeeded, "{arguments:?}");
-        for part in ["quiet-hours is installed", "cannot be turned on yet"] {
+        for part in ["quiet-hours", "file is missing"] {
             assert!(errors.contains(part), "{arguments:?}: {errors}");
         }
     }

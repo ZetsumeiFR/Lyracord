@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use lyracord_api::Manifest;
-use lyracord_wasm::{API_VERSION, SandboxError, parse_manifest};
+use lyracord_wasm::{API_VERSION, SandboxError, parse_manifest, quoted};
 
-use super::{printable, require_free_id};
+use super::{page, require_free_id};
 
 pub struct Project {
     pub folder: PathBuf,
@@ -45,11 +45,16 @@ impl Project {
 /// What the client says in a few words, for the author of the file.
 pub fn explain(error: SandboxError) -> anyhow::Error {
     match error {
-        // Keeps the lines, because the problem points at a place in the file.
+        // The problem can quote the file. Its lines tell the place there, and some only underline a part,
+        // which says nothing without the blanks.
         SandboxError::Manifest(problem) => {
             let problem = problem.to_string();
-            let lines: Vec<_> = problem.trim_end().lines().map(printable).collect();
-            anyhow!("plugin.toml is not right: {}", lines.join("\n"))
+            let lines: String = problem
+                .lines()
+                .filter(|line| line.contains(|one| !" |^".contains(one)))
+                .map(|line| page::foreign("  Problem  ", &quoted(line, 400)))
+                .collect();
+            anyhow!("plugin.toml is not right:\n{}", lines.trim_end())
         }
         SandboxError::Version => anyhow!(
             "plugin.toml asks for another version of the plugin interface. This Lyracord has \

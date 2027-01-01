@@ -30,3 +30,41 @@ fn core_start_manifest_and_enable_spend_one_fuel_allowance_and_deadline() {
         assert_eq!(pair[1].1, pair[0].1);
     }
 }
+
+#[test]
+fn every_call_after_the_start_begins_with_the_full_event_allowance() {
+    use lyracord_api::{ChannelId, Typing, UploadName};
+    // Each message uses up some of the allowance.
+    let f = Fixture::new((
+        "@MESSAGE@",
+        "(local $n i32) i32.const 5000 local.set $n (loop $work local.get $n i32.const 1 i32.sub local.tee $n br_if $work)",
+    ));
+    let fuel = Arc::new(Mutex::new(Vec::new()));
+    let seen = fuel.clone();
+    f.probe(move |point, sample| {
+        if point == Point::Armed {
+            let (left, deadline) = sample.unwrap();
+            assert!(deadline > Instant::now() - Duration::from_secs(30));
+            seen.lock().unwrap().push(left);
+        }
+    });
+    f.candidate
+        .register(&f.engine)
+        .unwrap()
+        .join()
+        .unwrap()
+        .unwrap();
+    for _ in 0..3 {
+        f.engine.deliver(test_guests::event());
+    }
+    f.engine.deliver(UploadName {
+        name: "fixture".into(),
+    });
+    f.engine.deliver(Typing {
+        channel: ChannelId(1),
+    });
+    // A late plugin on a busy computer gets no more calls, but those it got were whole.
+    let fuel = fuel.lock().unwrap();
+    assert!(!fuel.is_empty());
+    assert!(fuel.iter().all(|left| *left == 8_000_000), "{fuel:?}");
+}

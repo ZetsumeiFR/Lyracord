@@ -213,9 +213,11 @@ fn third_party_plugins_are_unavailable_with_a_reason() {
         let home = Home::new();
         fs::create_dir_all(home.path("plugins/example")).unwrap();
         let mut client = home.start_with(variables);
-        client.wait_until(&home, |home| home.status()["third_party"].is_string());
-        let reason = home.status()["third_party"].as_str().unwrap().to_owned();
-        assert!(reason.starts_with(expected), "{reason}");
+        client.wait_until(&home, |home| {
+            let status = home.status();
+            let reason = status["third_party"].as_str();
+            reason.is_some_and(|reason| reason.starts_with(expected))
+        });
         client.wait_until(&home, |home| home.plugin("clear-urls").0 == "disabled");
         client.ask("typing 5", "typing 60");
     }

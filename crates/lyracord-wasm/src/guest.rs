@@ -1,5 +1,5 @@
 use crate::{
-    Sandbox, SandboxError,
+    PluginFiles, Sandbox, SandboxError,
     imports::{self, State, TRANSFER},
 };
 use lyracord_api::{
@@ -16,7 +16,10 @@ macro_rules! checkpoint {
         { crate::activation_tests::reach($sandbox,crate::activation_tests::Point::$stage,checkpoint!(@sample $($store)?)); }
     }};
     (@sample) => {None};
-    (@sample $store:expr) => {Some(($store.get_fuel().unwrap(),$store.data().deadline))};
+    (@sample $store:expr) => {{
+        assert!($store.data().ticking.is_some(), "a call without the clock");
+        Some(($store.get_fuel().unwrap(),$store.data().deadline))
+    }};
 }
 mod fault;
 mod live;
@@ -47,19 +50,13 @@ struct Approved {
 }
 
 impl ComponentPlugin {
-    pub(crate) fn candidate(
-        sandbox: Sandbox,
-        manifest: Manifest,
-        hash: [u8; 32],
-        text: String,
-        bytes: Vec<u8>,
-    ) -> Self {
+    pub(crate) fn candidate(sandbox: Sandbox, files: PluginFiles) -> Self {
         Self {
             sandbox,
-            manifest,
-            hash,
-            text,
-            bytes: bytes.into(),
+            manifest: files.manifest,
+            hash: files.sha256,
+            text: files.text,
+            bytes: files.wasm.into(),
         }
     }
     pub fn manifest(&self) -> &Manifest {
@@ -128,8 +125,10 @@ impl Approved {
         host: &dyn Host,
         f: impl FnOnce(&mut Live) -> wasmtime::Result<T>,
     ) -> Result<T, PluginError> {
+        let sandbox = self.candidate.sandbox.clone();
         self.call_armed(host, |live| {
-            arm(&mut live.store)?;
+            arm(&mut live.store, &sandbox.0.clock)?;
+            checkpoint!(&sandbox, Armed, live.store);
             f(live)
         })
     }
@@ -149,6 +148,7 @@ impl Approved {
                 Err(wasmtime::Trap::Interrupt.into())
             }
         });
+        live.store.data_mut().ticking = None;
         if result.is_err() {
             self.discard();
         }

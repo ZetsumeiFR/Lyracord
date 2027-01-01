@@ -20,7 +20,9 @@ serde_json.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+sha2.workspace = true
 tempfile.workspace = true
+wat.workspace = true
 
 # The two halves of tests/stand_in: a program in the place of the client, and the library loaded into it.
 [[example]]

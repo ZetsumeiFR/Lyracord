@@ -24,13 +24,16 @@ fn everything_happens_in_order_before_the_program_itself() {
     let before = home.tree("phoenix");
     let mut client = home.start();
     client.wait_for("main");
-    client.wait_until(&home, |home| home.plugin("clear-urls").0 == "disabled");
+    // Two threads report these.
+    client.wait_until(&home, |home| {
+        home.plugin("clear-urls").0 == "disabled"
+            && home.status()["third_party"] == "none is installed"
+    });
     let status = home.status();
     assert_eq!(status["start"]["threads"], 1);
     assert_eq!(status["pid"], client.pid());
     assert_eq!(status["state"], "running");
     assert_eq!(status["phoenix"]["version"], "2.0.1");
-    assert_eq!(status["third_party"], "none is installed");
     for (site, state, reason) in [
         ("message-send", "missing", "a text nobody wrote"),
         ("upload-name", "ambiguous", "the common text"),
