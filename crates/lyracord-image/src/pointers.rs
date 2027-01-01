@@ -29,6 +29,8 @@ pub(crate) fn matching(pairs: &[u64], wanted: u32) -> impl Iterator<Item = u32> 
 pub(crate) struct Pointers {
     by_slot: Vec<u64>,
     by_target: Vec<u64>,
+    /// Where the name of another library's symbol is, and the slot for its address.
+    imports: Vec<u64>,
 }
 
 impl Pointers {
@@ -38,6 +40,13 @@ impl Pointers {
 
     pub(crate) fn target_of(&self, slot: u32) -> Option<u32> {
         matching(&self.by_slot, slot).next()
+    }
+
+    /// Name and slot of each import.
+    pub(crate) fn imports(&self) -> impl Iterator<Item = (u32, u32)> {
+        self.imports
+            .iter()
+            .map(|pair| (first(*pair), second(*pair)))
     }
 
     /// Slot and target, in the order of the slots.
@@ -52,6 +61,7 @@ impl Pointers {
 pub(crate) struct Collector<'layout> {
     layout: &'layout Layout,
     by_slot: Vec<u64>,
+    imports: Vec<u64>,
     remaining: u64,
 }
 
@@ -61,6 +71,7 @@ impl<'layout> Collector<'layout> {
         Self {
             layout,
             by_slot: Vec::new(),
+            imports: Vec::new(),
             remaining: stored / 4,
         }
     }
@@ -99,7 +110,16 @@ impl<'layout> Collector<'layout> {
         }
     }
 
+    /// Records a slot for another library's symbol, whose name is at an address of the image.
+    pub(crate) fn import(&mut self, slot: u64, name: u64) {
+        if let (Some(slot), Some(name)) = (self.layout.relative(slot), self.layout.relative(name)) {
+            self.imports.push(pair(name, slot));
+        }
+    }
+
     pub(crate) fn finish(mut self) -> Pointers {
+        self.imports.sort_unstable();
+        self.imports.dedup();
         self.by_slot.sort_unstable();
         self.by_slot.dedup();
         self.by_slot.shrink_to_fit();
@@ -112,6 +132,7 @@ impl<'layout> Collector<'layout> {
         Pointers {
             by_slot: self.by_slot,
             by_target,
+            imports: self.imports,
         }
     }
 }

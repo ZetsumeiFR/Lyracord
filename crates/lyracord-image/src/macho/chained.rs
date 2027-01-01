@@ -16,28 +16,64 @@ struct Kind {
     arm64e: bool,
     /// Whether plain targets count from the start of the image. Signed ones always do.
     relative: bool,
+    /// How many bits of a slot tell the import.
+    import_bits: u32,
+}
+
+/// The fixups as the file stores them.
+#[derive(Clone, Copy)]
+pub(super) struct Table<'a> {
+    pub(super) address: u64,
+    pub(super) data: &'a [u8],
+}
+
+impl Table<'_> {
+    /// Where the name of an import is; `None` also for a list that is packed.
+    fn import_name(&self, import: u64) -> Option<u64> {
+        let field = |offset| u32_at(self.data, offset).map(u64::from);
+        let (list, names, count) = (field(8)?, field(12)?, field(16)?);
+        let (size, is_wide) = match format::DyldChainedImportFormat(u32_at(self.data, 20)?) {
+            format::DYLD_CHAINED_IMPORT => (4, false),
+            format::DYLD_CHAINED_IMPORT_ADDEND => (8, false),
+            format::DYLD_CHAINED_IMPORT_ADDEND64 => (16, true),
+            _ => return None,
+        };
+        if import >= count || field(24)? != 0 {
+            return None;
+        }
+        let entry = usize::try_from(list + import * size).ok()?;
+        let name = if is_wide {
+            u64_at(self.data, entry)? >> 32
+        } else {
+            u64::from(u32_at(self.data, entry)? >> 9)
+        };
+        Some(self.address + names + name)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
-    /// Another library's symbol.
-    Import,
+    /// Another library's symbol, by its place in the list of imports.
+    Import(u64),
     /// Counted from the start of the image.
     Relative(u64),
     Absolute(u64),
 }
 
 fn kind(pointer_format: u16) -> Option<Kind> {
-    let (arm64e, relative) = match format::DyldChainedPtrFormat(pointer_format) {
-        format::DYLD_CHAINED_PTR_64 => (false, false),
-        format::DYLD_CHAINED_PTR_64_OFFSET => (false, true),
-        format::DYLD_CHAINED_PTR_ARM64E => (true, false),
-        format::DYLD_CHAINED_PTR_ARM64E_USERLAND | format::DYLD_CHAINED_PTR_ARM64E_USERLAND24 => {
-            (true, true)
-        }
+    let (arm64e, relative, import_bits) = match format::DyldChainedPtrFormat(pointer_format) {
+        format::DYLD_CHAINED_PTR_64 => (false, false, 24),
+        format::DYLD_CHAINED_PTR_64_OFFSET => (false, true, 24),
+        format::DYLD_CHAINED_PTR_ARM64E => (true, false, 16),
+        format::DYLD_CHAINED_PTR_ARM64E_USERLAND => (true, true, 16),
+        format::DYLD_CHAINED_PTR_ARM64E_USERLAND24 => (true, true, 24),
         _ => return None,
     };
-    Some(Kind { arm64e, relative })
+    Some(Kind {
+        arm64e,
+        relative,
+        import_bits,
+    })
 }
 
 /// The target in a slot, and the distance to the next one; zero ends the chain.
@@ -53,14 +89,14 @@ fn decode(kind: Kind, raw: u64) -> (Target, u64) {
     if kind.arm64e {
         let (signed, import) = (bits(63, 1) == 1, bits(62, 1) == 1);
         let target = match (import, signed) {
-            (true, _) => Target::Import,
+            (true, _) => Target::Import(bits(0, kind.import_bits)),
             (false, true) => Target::Relative(bits(0, 32)),
             (false, false) => plain(bits(0, 43)),
         };
         (target, bits(51, 11) * 8)
     } else {
         let target = if bits(63, 1) == 1 {
-            Target::Import
+            Target::Import(bits(0, kind.import_bits))
         } else {
             plain(bits(0, 36))
         };
@@ -71,10 +107,11 @@ fn decode(kind: Kind, raw: u64) -> (Target, u64) {
 /// `stored` gives the word that the file holds for a slot.
 pub(super) fn read(
     header_address: u64,
-    data: &[u8],
+    table: Table<'_>,
     stored: &impl Fn(u64) -> Option<u64>,
     collector: &mut Collector<'_>,
 ) -> Result<()> {
+    let data = table.data;
     let starts = u32_at(data, 4).ok_or(TRUNCATED)? as usize;
     let image = data.get(starts..).ok_or(TRUNCATED)?;
     let count = u32_at(image, 0).ok_or(TRUNCATED)? as usize;
@@ -91,17 +128,32 @@ pub(super) fn read(
             let segment = image.get(offset..).ok_or(TRUNCATED)?;
             let count = usize::from(u16_at(segment, 20).ok_or(TRUNCATED)?);
             remaining_pages = remaining_pages.checked_sub(count).ok_or(BROKEN)?;
-            read_segment(header_address, segment, stored, collector)?;
+            read_segment(header_address, segment, stored, &mut |slot, target| {
+                match target {
+                    Some(Target::Import(import)) => {
+                        if let Some(name) = table.import_name(import) {
+                            collector.import(slot, name);
+                        }
+                    }
+                    Some(Target::Relative(target)) => {
+                        collector.insert(slot, header_address.wrapping_add(target));
+                    }
+                    Some(Target::Absolute(target)) => collector.insert(slot, target),
+                    None => collector.visit(slot)?,
+                }
+                Ok(())
+            })?;
         }
     }
     Ok(())
 }
 
+/// Reports each slot twice: before it is read, and with its target.
 fn read_segment(
     header_address: u64,
     segment: &[u8],
     stored: &impl Fn(u64) -> Option<u64>,
-    collector: &mut Collector<'_>,
+    report: &mut impl FnMut(u64, Option<Target>) -> Result<()>,
 ) -> Result<()> {
     let page_size = u64::from(u16_at(segment, 4).ok_or(TRUNCATED)?);
     let pointer_format = u16_at(segment, 6).ok_or(TRUNCATED)?;
@@ -123,16 +175,10 @@ fn read_segment(
                     return Err(BROKEN);
                 }
                 let slot = page.checked_add(position).ok_or(BROKEN)?;
-                collector.visit(slot)?;
+                report(slot, None)?;
                 let raw = stored(slot).ok_or(BROKEN)?;
                 let (target, distance) = decode(kind, raw);
-                match target {
-                    Target::Import => {}
-                    Target::Relative(target) => {
-                        collector.insert(slot, header_address.wrapping_add(target));
-                    }
-                    Target::Absolute(target) => collector.insert(slot, target),
-                }
+                report(slot, Some(target))?;
                 if distance == 0 {
                     break;
                 }
@@ -146,7 +192,7 @@ fn read_segment(
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Target, decode, kind, read};
+    use super::{Kind, Table, Target, decode, kind, read};
     use crate::bytes::u64_at;
     use crate::error::Error;
     use crate::layout::{Layout, SegmentPlan};
@@ -172,6 +218,15 @@ mod tests {
 
     /// Slots and targets, counted from the start of an image that holds these words.
     fn pointers(words: [u64; 16], table: &[u8]) -> Result<Vec<(u32, u32)>, Error> {
+        Ok(collected(words, table)?.0)
+    }
+
+    /// The same, and names and slots of the imports.
+    #[expect(clippy::type_complexity, reason = "two lists of pairs")]
+    fn collected(
+        words: [u64; 16],
+        table: &[u8],
+    ) -> Result<(Vec<(u32, u32)>, Vec<(u32, u32)>), Error> {
         let plan = SegmentPlan {
             address: START,
             memory_size: 128,
@@ -183,8 +238,42 @@ mod tests {
         let layout = Layout::from_file(bytes, vec![plan])?;
         let mut collector = Collector::new(&layout);
         let stored = |slot| u64_at(layout.bytes(slot, 8)?, 0);
+        let table = Table {
+            address: START,
+            data: table,
+        };
         read(START, table, &stored, &mut collector)?;
-        Ok(collector.finish().iter().collect())
+        let found = collector.finish();
+        Ok((found.iter().collect(), found.imports().collect()))
+    }
+
+    /// Three kinds of lists, each with two names of which the second one is used.
+    #[test]
+    fn finds_the_name_of_an_import() {
+        let mut words = [0; 16];
+        words[2] = 1 << 63 | 1;
+        for (form, entries) in [
+            (1, [0x1_u32 << 9, 0x3 << 9].map(u32::to_le_bytes).concat()),
+            (2, [1 << 9, 0, 3 << 9, 0].map(u32::to_le_bytes).concat()),
+            (
+                3,
+                [1_u64 << 32, 0, 3 << 32, 0].map(u64::to_le_bytes).concat(),
+            ),
+        ] {
+            let mut table = table(6, &[16, 0xffff], 1);
+            let list = u32::try_from(table.len()).unwrap();
+            table.extend(entries);
+            // The names would start 64 bytes into the image.
+            for (offset, value) in [(8, list), (12, 64), (16, 2), (20, form)] {
+                table[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+            }
+            assert_eq!(collected(words, &table).unwrap().1, [(67, 16)], "{form}");
+            table[24] = 1;
+            assert_eq!(collected(words, &table).unwrap().1, [], "packed names");
+            table[24] = 0;
+            table[16] = 1;
+            assert_eq!(collected(words, &table).unwrap().1, [], "a short list");
+        }
     }
 
     #[test]
@@ -237,6 +326,7 @@ mod tests {
         let plain = Kind {
             arm64e: false,
             relative: true,
+            import_bits: 24,
         };
         assert_eq!(kind(6), Some(plain));
         assert_eq!(
@@ -248,7 +338,7 @@ mod tests {
             decode(plain, 0x0000_07f0_0000_1234),
             (Target::Relative(0x1234), 0)
         );
-        assert_eq!(decode(plain, 0x8008_0000_0000_0001), (Target::Import, 4));
+        assert_eq!(decode(plain, 0x8008_0000_0000_0001), (Target::Import(1), 4));
 
         let absolute = kind(2).unwrap();
         assert_eq!(
@@ -266,8 +356,14 @@ mod tests {
             decode(signed, 0x0008_0000_0000_5678),
             (Target::Relative(0x5678), 8)
         );
-        assert_eq!(decode(signed, 0x4000_0000_0000_0002), (Target::Import, 0));
-        assert_eq!(decode(signed, 0xc000_0000_0000_0002), (Target::Import, 0));
+        assert_eq!(
+            decode(signed, 0x4000_0000_0000_0002),
+            (Target::Import(2), 0)
+        );
+        assert_eq!(
+            decode(signed, 0xc000_0000_0bcd_0002),
+            (Target::Import(2), 0)
+        );
         assert_eq!(kind(3), None);
     }
 }

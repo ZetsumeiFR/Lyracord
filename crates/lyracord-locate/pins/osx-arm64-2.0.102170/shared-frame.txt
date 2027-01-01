@@ -1,0 +1,4 @@
+build 51a3c02c3b24375a9ba72229d1445d69
+Ready
+hook queue-effect 0x10a9e3618 to 0x10a9e387c
+call refresh-windows 0x10a9e6d94 to 0x10a9e6e28

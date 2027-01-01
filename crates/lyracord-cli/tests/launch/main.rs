@@ -127,10 +127,16 @@ fn the_client_gets_lyracord_and_its_files_stay_as_they_are() {
         Some(7),
         "the client's own code"
     );
+    // Only that it looks at the new build, and that once.
     let (_, errors) = client.output();
-    assert!(!errors.contains("Lyracord"), "{errors}");
+    assert_eq!(errors.matches("Lyracord").count(), 1, "{errors}");
     assert_eq!(installed.home.tree("phoenix"), before);
     assert!(installed.home.path("cache/sites/searched").exists());
+    let mut client = installed.launch(&[]);
+    client.ask("typing 5", "typing 60");
+    client.end("exit 0");
+    let (_, errors) = client.output();
+    assert!(!errors.contains("Lyracord"), "{errors}");
 }
 
 #[test]

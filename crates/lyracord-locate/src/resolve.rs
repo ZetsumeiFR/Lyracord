@@ -5,19 +5,19 @@ use lyracord_image::{Function, PointerCoverage};
 
 use crate::cache::Cache;
 use crate::jumps::all_ways_in;
-use crate::{Locator, Place, Places, Resolution, Search, Unresolved};
+use crate::{Locator, Place, Places, Resolution, Search, Subject, Unresolved};
 
-/// The answer for one site.
+/// The answer for one site, or for one of the things that sites share.
 #[derive(Clone, Debug)]
-pub struct Site {
-    id: SiteId,
+pub struct Site<I = SiteId> {
+    id: I,
     resolution: Resolution,
     failed_anchor: Option<String>,
     places: Places,
 }
 
-impl Site {
-    fn new(id: SiteId, found: Result<Places, Unresolved>) -> Self {
+impl<I: Subject> Site<I> {
+    fn new(id: I, found: Result<Places, Unresolved>) -> Self {
         match found {
             Ok(places) => Self {
                 id,
@@ -34,7 +34,7 @@ impl Site {
         }
     }
 
-    pub fn id(&self) -> SiteId {
+    pub fn id(&self) -> I {
         self.id
     }
 
@@ -54,7 +54,7 @@ impl Site {
 }
 
 /// The resolution, and the anchor where the resolution does not hold it.
-impl fmt::Display for Site {
+impl<I> fmt::Display for Site<I> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{:?}", self.resolution)?;
         match (&self.resolution, &self.failed_anchor) {
@@ -65,9 +65,11 @@ impl fmt::Display for Site {
 }
 
 #[derive(Debug)]
-pub struct Report {
+pub struct Report<I = SiteId> {
     /// One for each locator, in the same order.
-    pub sites: Vec<Site>,
+    pub sites: Vec<Site<I>>,
+    /// A locator ran, because the cache had no answer for it.
+    pub has_searched: bool,
     /// Why the answers could not be kept for the next start. The sites are right all the same.
     pub cache_error: Option<io::Error>,
 }
@@ -78,38 +80,46 @@ pub struct Report {
 /// A program whose list of pointers is incomplete ([`PointerCoverage::AlignedOnly`]) gets no new
 /// answer: a second candidate, or a jump into a function, could be behind a pointer that is not
 /// listed. Its sites are `Incompatible` unless the cache knows them from an image that was complete.
-pub fn resolve(search: &Search<'_>, locators: &[Locator], cache: Option<&Cache>) -> Report {
-    let known = cache.map(|cache| cache.load(search.image()));
+pub fn resolve<I: Subject>(
+    search: &Search<'_>,
+    locators: &[Locator<I>],
+    cache: Option<&Cache>,
+) -> Report<I> {
+    let known = cache.map(|cache| cache.load::<I>(search.image()));
     let mut answers: Vec<_> = locators
         .iter()
         .map(|locator| {
             let kept = known
                 .as_ref()
-                .and_then(|known| known.places(locator, search.image()));
+                .and_then(|known| known.answer(locator, search.image()));
             Answer {
                 is_new: kept.is_none(),
-                found: kept.map_or_else(|| locate(search, locator), Ok),
+                found: kept.unwrap_or_else(|| locate(search, locator)),
             }
         })
         .collect();
     refuse_unsafe_hooks(search, &mut answers);
-    let searched = answers
-        .iter()
-        .any(|answer| answer.is_new && answer.found.is_ok());
-    let sites: Vec<_> = locators
-        .iter()
-        .zip(answers)
-        .map(|(locator, answer)| Site::new(locator.site(), answer.found))
-        .collect();
-    let ready = locators
-        .iter()
-        .zip(&sites)
-        .filter(|(_, site)| site.resolution == Resolution::Ready)
-        .map(|(locator, site)| (locator, &site.places));
-    let cache_error = cache
-        .filter(|_| searched)
-        .and_then(|cache| cache.save(search.image(), ready).err());
-    Report { sites, cache_error }
+    // What an incomplete image does not show may be in a complete one.
+    let is_complete = search.coverage == PointerCoverage::Complete;
+    let keep = locators.iter().zip(&answers).filter(|(locator, answer)| {
+        let is_failure = I::KEEPS_FAILURES && is_complete && locator.locate().is_some();
+        answer.found.is_ok() || is_failure
+    });
+    let is_news = keep.clone().any(|(_, answer)| answer.is_new);
+    let cache_error = cache.filter(|_| is_news).and_then(|cache| {
+        let keep = keep.map(|(locator, answer)| (locator, &answer.found));
+        cache.save(search.image(), keep).err()
+    });
+    let mut searched = locators.iter().zip(&answers);
+    Report {
+        has_searched: searched.any(|(locator, answer)| answer.is_new && locator.locate().is_some()),
+        sites: locators
+            .iter()
+            .zip(answers)
+            .map(|(locator, answer)| Site::new(locator.site(), answer.found))
+            .collect(),
+        cache_error,
+    }
 }
 
 struct Answer {
@@ -118,7 +128,7 @@ struct Answer {
     is_new: bool,
 }
 
-fn locate(search: &Search<'_>, locator: &Locator) -> Result<Places, Unresolved> {
+fn locate<I: Subject>(search: &Search<'_>, locator: &Locator<I>) -> Result<Places, Unresolved> {
     let locate = locator
         .locate()
         .ok_or_else(|| Unresolved::missing("not implemented"))?;

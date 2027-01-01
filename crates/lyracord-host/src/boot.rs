@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime};
 use lyracord_core::engine::Engine;
 use lyracord_core::paths::Paths;
 use lyracord_core::recovery::{ProcessLock, Reason, RecoveryFile, Stage, Versions};
-use lyracord_locate::{Cache, Locator};
+use lyracord_locate::{Cache, Locator, SharedId};
 
 #[cfg(target_os = "linux")]
 use crate::children;
@@ -26,6 +26,7 @@ pub struct Options {
     /// Of Lyracord. The marker goes by it.
     pub version: &'static str,
     pub locators: &'static [Locator],
+    pub shared: &'static [Locator<SharedId>],
     pub sites: &'static [&'static HostSite],
     /// How long the event loop has to run before a start counts as healthy.
     pub healthy_after: Duration,
@@ -39,6 +40,7 @@ impl Options {
         Self {
             version: env!("CARGO_PKG_VERSION"),
             locators: &lyracord_locate::SITES,
+            shared: &lyracord_locate::SHARED,
             sites: &crate::SITES,
             healthy_after: Duration::from_secs(30),
             tick: Duration::from_secs(2),
@@ -136,7 +138,7 @@ fn start(options: &'static Options) -> Option<()> {
         Ok(verdict) => unsafe {
             Plan::carry_out(options, &Cache::new(paths.site_cache()), verdict)
         },
-        Err(reason) => Plan::without_hooks(options.sites, &reason),
+        Err(reason) => Plan::without_hooks(options, &reason),
     };
     let host = HOST.get_or_init(|| Host {
         options,

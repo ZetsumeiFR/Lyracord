@@ -1,9 +1,10 @@
 //! Answers kept for the next start, one file for each build.
 //!
-//! Only `Ready` answers are kept, because only they can be checked against the image. Each one has
-//! a digest over what it depends on: the rules of the search, site, version of the locator, processor,
-//! build id, the places and the code at them. The digest is computed anew from the live image before an answer is used,
-//! so a file that is stale, damaged or from another build costs a new search and nothing else.
+//! Of sites only `Ready` answers are kept, because only they can be checked against the image; for what
+//! sites share see [`Subject::KEEPS_FAILURES`]. Each answer has a digest over what it depends on: the
+//! rules of the search, site, version of the locator, processor, build id, the places and the code at
+//! them. The digest is computed anew from the live image before an answer is used, so a file that is
+//! stale, damaged or from another build costs a new search and nothing else.
 //!
 //! One process writes at a time, under a lock that ends with the process, and the file is replaced
 //! as a whole. A process that finds the lock taken does not wait: it keeps its answers to itself.
@@ -17,7 +18,7 @@ use lyracord_image::{Address, Architecture, Function, Image};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{Locator, Place, Places};
+use crate::{Locator, Place, Places, Subject, Unresolved};
 
 /// The form of the file.
 const SCHEMA_VERSION: u32 = 1;
@@ -44,6 +45,9 @@ pub(crate) struct Known {
 #[derive(Serialize, Deserialize)]
 struct Entry {
     places: BTreeMap<String, StoredPlace>,
+    /// Why there are no places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    failure: Option<Unresolved>,
     digest: String,
 }
 
@@ -111,35 +115,35 @@ impl Cache {
     }
 
     /// `None` without a build id: nothing would tell this build from the next one.
-    fn file(&self, image: &Image) -> Option<PathBuf> {
+    fn file<I: Subject>(&self, image: &Image) -> Option<PathBuf> {
         let id = image.build_id().filter(|id| !id.is_empty())?;
-        let name = format!("{}-{}.json", processor(image), hex(id));
+        let name = format!("{}-{}{}.json", processor(image), hex(id), I::SUFFIX);
         Some(self.folder.join(name))
     }
 
     /// Whatever cannot be read is as good as absent: the search that follows replaces it.
-    pub(crate) fn load(&self, image: &Image) -> Known {
-        self.file(image)
+    pub(crate) fn load<I: Subject>(&self, image: &Image) -> Known {
+        self.file::<I>(image)
             .and_then(|path| read(&path))
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .filter(|known: &Known| known.schema_version == SCHEMA_VERSION)
             .unwrap_or_default()
     }
 
-    pub(crate) fn save<'a>(
+    pub(crate) fn save<'a, I: Subject>(
         &self,
         image: &Image,
-        ready: impl Iterator<Item = (&'a Locator, &'a Places)>,
+        answers: impl Iterator<Item = (&'a Locator<I>, &'a Result<Places, Unresolved>)>,
     ) -> io::Result<()> {
-        let Some(path) = self.file(image) else {
+        let Some(path) = self.file::<I>(image) else {
             return Ok(());
         };
         let known = Known {
             schema_version: SCHEMA_VERSION,
-            sites: ready
-                .filter_map(|(locator, places)| {
-                    let entry = Entry::new(locator, places, image)?;
-                    Some((locator.site().as_str().to_owned(), entry))
+            sites: answers
+                .filter_map(|(locator, answer)| {
+                    let name = locator.site().name().to_owned();
+                    Some((name, Entry::new(locator, answer, image)?))
                 })
                 .collect(),
         };
@@ -169,38 +173,49 @@ fn read(path: &Path) -> Option<Vec<u8>> {
 }
 
 impl Known {
-    /// The kept places of a site, if they still are what the image has.
-    pub(crate) fn places(&self, locator: &Locator, image: &Image) -> Option<Places> {
-        let entry = self.sites.get(locator.site().as_str())?;
+    /// The kept answer, if its places still are what the image has.
+    pub(crate) fn answer<I: Subject>(
+        &self,
+        locator: &Locator<I>,
+        image: &Image,
+    ) -> Option<Result<Places, Unresolved>> {
+        let entry = self.sites.get(locator.site().name())?;
         let places = entry
             .places
             .iter()
             .fold(Places::default(), |places, (name, place)| {
                 places.with(name, place.into())
             });
-        let digest = digest(&Origin::new(image)?, locator, &places, image)?;
-        (digest == entry.digest).then_some(places)
+        let answer = entry.failure.clone().map_or(Ok(places), Err);
+        let digest = digest(&Origin::new(image)?, locator, &answer, image)?;
+        (digest == entry.digest).then_some(answer)
     }
 }
 
 impl Entry {
-    fn new(locator: &Locator, places: &Places, image: &Image) -> Option<Self> {
+    fn new<I: Subject>(
+        locator: &Locator<I>,
+        answer: &Result<Places, Unresolved>,
+        image: &Image,
+    ) -> Option<Self> {
         Some(Self {
-            places: places
+            places: answer
                 .iter()
+                .flat_map(Places::iter)
                 .map(|(name, place)| (name.to_owned(), place.into()))
                 .collect(),
-            digest: digest(&Origin::new(image)?, locator, places, image)?,
+            failure: answer.as_ref().err().cloned(),
+            digest: digest(&Origin::new(image)?, locator, answer, image)?,
         })
     }
 }
 
 /// `None` when a place is not in the image: a function that is none, or data the image has nothing
 /// at. An image from a file has nothing at variables that start as zero.
-fn digest(
+fn digest<I: Subject>(
     origin: &Origin<'_>,
-    locator: &Locator,
-    places: &Places,
+    locator: &Locator<I>,
+    answer: &Result<Places, Unresolved>,
     image: &Image,
 ) -> Option<String> {
     let mut digest = Sha256::new();
@@ -211,9 +226,13 @@ fn digest(
     part(origin.rules.as_bytes());
     part(origin.processor.as_bytes());
     part(origin.build_id);
-    part(locator.site().as_str().as_bytes());
+    part(locator.site().name().as_bytes());
     part(&locator.version().to_le_bytes());
-    for (name, place) in places.iter() {
+    if let Err(failure) = answer {
+        part(b"failure");
+        part(&serde_json::to_vec(failure).ok()?);
+    }
+    for (name, place) in answer.iter().flat_map(Places::iter) {
         part(name.as_bytes());
         match place {
             Place::Hook(function) | Place::Call(function) => {
@@ -264,7 +283,7 @@ mod tests {
         let program = std::env::current_exe().expect("this program has a file");
         let image = Image::open(program).expect("this program is a valid image");
         let locator = Locator::not_implemented(SiteId::Typing);
-        let places = Places::default().call("first", image.functions()[0]);
+        let places = Ok(Places::default().call("first", image.functions()[0]));
         let digest = |rules, processor, build_id| {
             let origin = Origin {
                 rules,

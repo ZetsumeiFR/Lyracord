@@ -179,6 +179,19 @@ impl<'image> Index<'image> {
             })
     }
 
+    /// Code that calls another library's function or jumps to it; see [`Image::import_slots`] for its
+    /// name.
+    pub fn calls_to_import(&self, name: &str) -> Vec<Reference> {
+        let mut found = Vec::new();
+        for slot in self.image.import_slots(name) {
+            self.references_through(slot, &mut found);
+        }
+        found.retain(|found| matches!(found.kind, ReferenceKind::Call | ReferenceKind::Jump));
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
     /// Code that calls a function or jumps to it from elsewhere.
     pub fn calls_to(&self, function: Address) -> Vec<Reference> {
         let mut found = self.references_to(function);

@@ -2,7 +2,7 @@
 
 use object::elf;
 
-use crate::bytes::{u16_at, u64_at};
+use crate::bytes::{u16_at, u32_at, u64_at};
 use crate::error::{Error, Result};
 use crate::layout::{Layout, MemoryAddress};
 use crate::pointers::{Collector, Pointers};
@@ -16,6 +16,17 @@ struct Dynamic {
     plt: (u64, u64),
     relr: (u64, u64),
     symbols: u64,
+    names: u64,
+}
+
+/// What a relocation takes from the symbol it names.
+enum Symbol {
+    /// The address, in this image.
+    Defined(u64),
+    /// Another library's: where its name starts in the table of names.
+    Imported(u64),
+    /// Nothing that a file could tell.
+    Unknown,
 }
 
 pub(crate) fn read(layout: &Layout, dynamic: &[u8]) -> Result<Pointers> {
@@ -23,7 +34,7 @@ pub(crate) fn read(layout: &Layout, dynamic: &[u8]) -> Result<Pointers> {
     let mut collector = Collector::new(layout);
     for table in [dynamic.rela, dynamic.plt] {
         for entry in part(layout, table)?.as_chunks::<RELA_SIZE>().0 {
-            read_rela(layout, &mut collector, dynamic.symbols, entry)?;
+            read_rela(layout, &mut collector, &dynamic, entry)?;
         }
     }
     read_relr(layout, &mut collector, part(layout, dynamic.relr)?)?;
@@ -55,6 +66,7 @@ fn parse_dynamic(layout: &Layout, bytes: &[u8]) -> Result<Dynamic> {
             elf::DT_RELR => dynamic.relr.0 = address(),
             elf::DT_RELRSZ => dynamic.relr.1 = value,
             elf::DT_SYMTAB => dynamic.symbols = address(),
+            elf::DT_STRTAB => dynamic.names = address(),
             elf::DT_RELAENT if value != RELA_SIZE as u64 => {
                 return Err(Error::Malformed("relocation size"));
             }
@@ -77,7 +89,7 @@ fn part(layout: &Layout, (address, size): (u64, u64)) -> Result<&[u8]> {
 fn read_rela(
     layout: &Layout,
     collector: &mut Collector<'_>,
-    symbols: u64,
+    dynamic: &Dynamic,
     entry: &[u8],
 ) -> Result<()> {
     let field = |offset| u64_at(entry, offset).ok_or(Error::Truncated("the relocations"));
@@ -87,8 +99,10 @@ fn read_rela(
     match kind {
         elf::R_X86_64_RELATIVE => collector.insert(slot, addend),
         elf::R_X86_64_64 | elf::R_X86_64_GLOB_DAT | elf::R_X86_64_JUMP_SLOT => {
-            if let Some(symbol) = defined_symbol(layout, symbols, info >> 32)? {
-                collector.insert(slot, symbol.wrapping_add(addend));
+            match symbol(layout, dynamic.symbols, info >> 32)? {
+                Symbol::Defined(address) => collector.insert(slot, address.wrapping_add(addend)),
+                Symbol::Imported(name) => collector.import(slot, dynamic.names.wrapping_add(name)),
+                Symbol::Unknown => {}
             }
         }
         // Thread-local, copied and computed values are not pointers into the image.
@@ -97,8 +111,7 @@ fn read_rela(
     Ok(())
 }
 
-/// The address of a symbol this image defines itself; `None` for another library's.
-fn defined_symbol(layout: &Layout, symbols: u64, index: u64) -> Result<Option<u64>> {
+fn symbol(layout: &Layout, symbols: u64, index: u64) -> Result<Symbol> {
     let bytes = symbols
         .checked_add(index * SYMBOL_SIZE)
         .and_then(|address| layout.bytes(address, SYMBOL_SIZE as usize))
@@ -106,10 +119,18 @@ fn defined_symbol(layout: &Layout, symbols: u64, index: u64) -> Result<Option<u6
     let kind = elf::SymbolType(bytes[4] & 0x0f);
     let elsewhere = u16_at(bytes, 6) == Some(0);
     // The loader calls an indirect function to learn the address, which a file cannot tell.
-    if elsewhere || kind == elf::STT_TLS || kind == elf::STT_GNU_IFUNC {
-        return Ok(None);
+    if kind == elf::STT_TLS || (kind == elf::STT_GNU_IFUNC && !elsewhere) {
+        return Ok(Symbol::Unknown);
     }
-    Ok(u64_at(bytes, 8))
+    Ok(if !elsewhere {
+        u64_at(bytes, 8).map_or(Symbol::Unknown, Symbol::Defined)
+    } else {
+        // The first entry stands for no symbol and has no name.
+        match u32_at(bytes, 0) {
+            Some(name @ 1..) => Symbol::Imported(name.into()),
+            _ => Symbol::Unknown,
+        }
+    })
 }
 
 /// Slots whose target is stored in the slot itself; each odd word marks up to 63 further slots.

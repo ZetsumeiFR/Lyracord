@@ -27,6 +27,9 @@ pub(crate) struct Body {
     leads: BTreeSet<Address>,
     /// Whether every computed jump has a source on the closed list of [`Source`].
     pub(crate) is_understood: bool,
+    /// For each jump through a table, the places that it leads to: up to the first word that is no entry, or up to the
+    /// highest index where the code checks it. A compiler makes no table with a gap.
+    choices: BTreeMap<u64, BTreeSet<u64>>,
 }
 
 impl Body {
@@ -37,16 +40,27 @@ impl Body {
     fn with_work(search: &Search<'_>, function: Function, work: u64) -> Self {
         let mut reading = Reading::new(search, work);
         let is_understood = reading.run(function).is_some();
+        let choices = reading.jumps.iter().filter_map(|(jump, from)| {
+            let targets = reading.targets.get(&table_of(from)?)?;
+            Some((*jump, targets.clone()))
+        });
+        let choices = choices.collect();
         let own = reading.own.iter().map(|piece| piece.code);
         Self {
             pieces: own.chain(reading.others).collect(),
             leads: reading.leads,
             is_understood,
+            choices,
         }
     }
 
     pub(crate) fn owns(&self, code: Address) -> bool {
         self.pieces.iter().any(|piece| contains(*piece, code))
+    }
+
+    /// Where a jump through a table leads. `None` when that is not understood.
+    pub(crate) fn choices(&self, jump: u64) -> Option<&BTreeSet<u64>> {
+        self.choices.get(&jump).filter(|_| self.is_understood)
     }
 
     pub(crate) fn leads_to(&self, address: Address) -> bool {

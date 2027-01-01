@@ -24,7 +24,7 @@ use crate::health::{Health, wakeups};
 use crate::log::Log;
 use crate::plan::State;
 use crate::probe::Point;
-use crate::{ending, marker, signals, status, third_party};
+use crate::{ending, marker, runtime, signals, status, third_party};
 
 /// How much of the time in `ending` the storage may take.
 const FLUSH: Duration = Duration::from_secs(1);
@@ -72,6 +72,7 @@ pub(crate) fn start(host: &'static Host) {
             log(format_args!("{} is off: {reason}", entry.site));
         }
     }
+    runtime::left_out(&host.plan.shared).for_each(log);
     if host.recovery.is_some() {
         update(host, |shared| {
             shared.third_party.problem =
@@ -124,6 +125,7 @@ fn watch(host: &'static Host, ask: &SyncSender<()>) {
                 Err(error) => log(format_args!("the marker was not written: {}", error.kind())),
             }
         }
+        runtime::self_test::start_when_ready(host.options.probe);
         let (count, last) = panics();
         if count > last_panics {
             last_panics = count;

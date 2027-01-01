@@ -11,13 +11,15 @@ use std::{io, process};
 use lyracord_api::PluginId;
 use lyracord_core::engine::{Origin, PluginInfo, PluginState};
 use lyracord_core::files;
+use lyracord_locate::Subject;
 use lyracord_plugins::jiff;
 use lyracord_wasm::{clean, failure_with_next_step, hexadecimal};
 use serde::Serialize;
 
 use crate::boot::Host;
 use crate::contain;
-use crate::plan::State;
+use crate::plan::{Searched, State};
+use crate::runtime::self_test;
 use crate::third_party::{LeftOut, Report};
 
 const SCHEMA_VERSION: u32 = 1;
@@ -42,6 +44,7 @@ struct Status<'a> {
     healthy: bool,
     start: Start,
     sites: Vec<Site<'a>>,
+    shared: Vec<Shared<'a>>,
     plugins: Vec<Plugin<'a>>,
     /// What is wrong with the settings files.
     settings: Option<&'a str>,
@@ -52,6 +55,9 @@ struct Status<'a> {
     /// How many entries of their folder are left out of `plugins`.
     third_party_unlisted: usize,
     panics: Panics,
+    /// Only when a test asked for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    self_test: Option<self_test::Report>,
 }
 
 #[derive(Serialize)]
@@ -77,6 +83,8 @@ struct Start {
     search_ms: f64,
     install_ms: f64,
     total_ms: Option<f64>,
+    /// Whether something was searched here that the cache should have known.
+    searched: Searched,
 }
 
 #[derive(Serialize)]
@@ -85,6 +93,14 @@ struct Site<'a> {
     state: State,
     reason: Option<&'a str>,
     hits: u64,
+}
+
+/// Something that several sites need.
+#[derive(Serialize)]
+struct Shared<'a> {
+    name: &'static str,
+    state: State,
+    reason: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -207,6 +223,7 @@ fn render(host: &Host, has_ended: bool) -> io::Result<Vec<u8>> {
             search_ms: milliseconds(host.plan.search_time),
             install_ms: milliseconds(host.plan.install_time),
             total_ms: host.load_time.get().copied().map(milliseconds),
+            searched: host.plan.has_searched,
         },
         sites: sites
             .map(|(entry, site)| {
@@ -223,6 +240,16 @@ fn render(host: &Host, has_ended: bool) -> io::Result<Vec<u8>> {
                 }
             })
             .collect(),
+        shared: host
+            .plan
+            .shared
+            .iter()
+            .map(|entry| Shared {
+                name: entry.site.name(),
+                state: entry.state,
+                reason: entry.reason.as_deref(),
+            })
+            .collect(),
         plugins: plugins
             .iter()
             .map(|info| Plugin::new(info, &shared.third_party))
@@ -233,6 +260,7 @@ fn render(host: &Host, has_ended: bool) -> io::Result<Vec<u8>> {
         third_party: shared.third_party.problem.as_deref(),
         third_party_unlisted: shared.third_party.unlisted,
         panics: Panics { count, last },
+        self_test: self_test::report(),
     };
     let mut content = serde_json::to_vec_pretty(&status)?;
     content.push(b'\n');

@@ -236,6 +236,23 @@ impl Image {
         Some(self.layout.absolute(target))
     }
 
+    /// The slots that the loader fills with the address of another library's symbol of this name, as the
+    /// image writes it: on macOS with an underscore in front. A Mach-O image with the older fixups
+    /// gives none.
+    pub fn import_slots(&self, name: &str) -> Vec<Address> {
+        let is_name = |address| {
+            let stored = self
+                .layout
+                .bytes(self.layout.absolute(address).0, name.len() + 1);
+            stored.is_some_and(|stored| stored == [name.as_bytes(), b"\0"].concat())
+        };
+        let imports = self.tables.pointers.imports();
+        imports
+            .filter(|(stored, _)| is_name(*stored))
+            .map(|(_, slot)| self.layout.absolute(slot))
+            .collect()
+    }
+
     /// Every slot that the loader fills with a pointer into this image, and the address in it, in
     /// order of the slots. In a running program it is the address the slot held when the image was
     /// made; a variable that the program filled later is not a slot.

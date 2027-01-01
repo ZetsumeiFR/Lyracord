@@ -17,6 +17,11 @@ pub(crate) fn close_all() {
     CLOSED.store(true, Ordering::Release);
 }
 
+/// Whether the process ends.
+pub(crate) fn is_closed() -> bool {
+    CLOSED.load(Ordering::Acquire)
+}
+
 /// What Lyracord decided about one call of a hooked function.
 #[derive(Clone, Copy, Debug)]
 pub enum Step<Arguments, Return> {
@@ -78,7 +83,7 @@ impl Gate {
         original: impl FnOnce(Arguments) -> Return,
     ) -> Return {
         let original = |arguments| abort_on_unwind(|| original(arguments));
-        if self.is_off.load(Ordering::Acquire) || CLOSED.load(Ordering::Acquire) {
+        if self.is_off.load(Ordering::Acquire) || is_closed() {
             return original(arguments);
         }
         self.hits.fetch_add(1, Ordering::Relaxed);

@@ -1,7 +1,11 @@
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::num::NonZeroUsize;
+use std::rc::Rc;
 
 use lyracord_image::{Address, FileOffset, Image, Index, PointerCoverage};
+
+use crate::trace::{Found, Trace};
 
 /// Linkers leave at most one memory page of the largest size between two segments of a file.
 const LARGEST_GAP: u64 = 2 << 20;
@@ -13,6 +17,9 @@ pub struct Search<'image> {
     pub(crate) coverage: PointerCoverage,
     index: OnceCell<Index<'image>>,
     stored: OnceCell<Vec<(Address, &'image [u8])>>,
+    /// Functions that were followed, and what they showed of their arguments.
+    pub(crate) traces: RefCell<HashMap<Address, Rc<Trace>>>,
+    pub(crate) arguments: RefCell<HashMap<Address, Found>>,
 }
 
 impl<'image> Search<'image> {
@@ -24,6 +31,8 @@ impl<'image> Search<'image> {
             coverage: image.pointer_coverage(),
             index: OnceCell::new(),
             stored: OnceCell::new(),
+            traces: RefCell::default(),
+            arguments: RefCell::default(),
         }
     }
 
