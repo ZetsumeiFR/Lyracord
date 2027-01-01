@@ -15,10 +15,14 @@ anyhow = "1"
 clap.workspace = true
 lyracord-api.workspace = true
 lyracord-core = { path = "../lyracord-core" }
+lyracord-image = { path = "../lyracord-image" }
+lyracord-locate = { path = "../lyracord-locate" }
 lyracord-plugins = { path = "../lyracord-plugins" }
 lyracord-wasm = { path = "../lyracord-wasm" }
+serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
 toml.workspace = true
 # The version that belongs to the wit-bindgen of lyracord-sdk and the wasmparser of the sandbox.
 wit-component = "0.264"

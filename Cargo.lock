@@ -1469,10 +1469,14 @@ dependencies = [
  "clap",
  "lyracord-api",
  "lyracord-core",
+ "lyracord-image",
+ "lyracord-locate",
  "lyracord-plugins",
  "lyracord-wasm",
+ "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "toml",
  "wit-component",
 ]
@@ -1525,6 +1529,18 @@ version = "0.1.0"
 [[package]]
 name = "lyracord-locate"
 version = "0.1.0"
+dependencies = [
+ "iced-x86",
+ "libc",
+ "lyracord-api",
+ "lyracord-hook",
+ "lyracord-image",
+ "object 0.40.0",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+]
 
 [[package]]
 name = "lyracord-phoenix"
