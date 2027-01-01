@@ -171,6 +171,8 @@ fn memory_and_file_give_the_same_index() {
     }));
     let (line, column) = (line!() + 1, 20);
     let location = panic_here();
+    // Keeps the record in an optimized program, where it would otherwise be computed away.
+    black_box(location);
     assert_eq!(location.column(), column);
     let found = live.panic_locations(location.file(), column);
     assert!(found.iter().any(|found| found.line == line));

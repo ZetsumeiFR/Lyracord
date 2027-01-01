@@ -1,12 +1,15 @@
 use std::{io, time::Duration};
 
-/// Check Darwin's inherited descriptors after exec and before reading input.
-/// The hard NOFILE limit is already three, so no further slot can be opened.
+/// The open descriptors, at most 256 of them.
 #[allow(unsafe_code)]
-pub(crate) fn guard() -> io::Result<()> {
-    let mut list = [std::mem::MaybeUninit::<libc::proc_fdinfo>::uninit(); 4];
+fn descriptors() -> io::Result<Vec<i32>> {
+    let empty = libc::proc_fdinfo {
+        proc_fd: 0,
+        proc_fdtype: 0,
+    };
+    let mut list = [empty; 256];
     // SAFETY: proc_pidinfo writes at most the supplied byte count, using
-    // proc_fdinfo records for PROC_PIDLISTFDS. We inspect only the count.
+    // proc_fdinfo records for PROC_PIDLISTFDS.
     let bytes = unsafe {
         libc::proc_pidinfo(
             std::process::id() as i32,
@@ -16,7 +19,24 @@ pub(crate) fn guard() -> io::Result<()> {
             std::mem::size_of_val(&list) as i32,
         )
     };
-    if bytes != 3 * std::mem::size_of::<libc::proc_fdinfo>() as i32 {
+    let count = usize::try_from(bytes).map_err(|_| io::Error::last_os_error())?
+        / std::mem::size_of::<libc::proc_fdinfo>();
+    Ok(list[..count].iter().map(|one| one.proc_fd).collect())
+}
+
+/// Leaves exactly the three standard descriptors, before any input is read. The client has
+/// marked everything else to be closed, but the system libraries of a just started program
+/// sometimes hold a socket of their own. The hard NOFILE limit is already three, so nothing
+/// can take the place of what is closed here.
+#[allow(unsafe_code)]
+pub(crate) fn guard() -> io::Result<()> {
+    for fd in descriptors()?.into_iter().filter(|fd| *fd > 2) {
+        // SAFETY: no code of this program owns a descriptor above two.
+        unsafe { libc::close(fd) };
+    }
+    let mut left = descriptors()?;
+    left.sort_unstable();
+    if left != [0, 1, 2] {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let parent = std::env::args()

@@ -3,6 +3,8 @@ use wasmtime::Config;
 pub(crate) const BUILD: &str = concat!("LYRACORD-PULLEY-1 ", env!("LYRACORD_COMPILER_BUILD"), "\n");
 pub(crate) const ARTIFACT_LIMIT: usize = 32 << 20;
 pub(crate) const COMPONENT_BYTES: usize = 4 << 20;
+// On macOS only the client uses it: it measures the helper.
+#[cfg(any(target_os = "linux", not(lyracord_companion)))]
 pub(crate) const MEMORY: u64 = 512 << 20;
 /// Passing this ends the helper by SIGXCPU, a signal of its own. With only the hard limit it
 /// would be SIGKILL, which can come from anywhere.

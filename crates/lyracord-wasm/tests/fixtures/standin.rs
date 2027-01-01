@@ -18,6 +18,18 @@ fn main() {
             std::hint::black_box(bytes);
             std::process::exit(99)
         }
+        // Takes memory as fast as it can and notes each MiB in the file it is given.
+        Some("grow") => {
+            use std::os::unix::fs::FileExt;
+            let note = std::fs::File::create(std::env::args().nth(2).unwrap()).unwrap();
+            let mut kept = Vec::new();
+            for mib in 1..=4096_u64 {
+                kept.push(vec![mib as u8 | 1; 1 << 20]);
+                note.write_all_at(&mib.to_le_bytes(), 0).unwrap();
+            }
+            std::hint::black_box(kept);
+            std::process::exit(99)
+        }
         Some("park") => {
             std::io::stdout().write_all(&[1]).unwrap();
             std::io::stdout().flush().unwrap();

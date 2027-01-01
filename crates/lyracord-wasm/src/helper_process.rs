@@ -1,6 +1,8 @@
 mod artifact;
 mod pinned;
 pub(crate) use artifact::TrustedArtifact;
+#[cfg(target_os = "macos")]
+mod identity;
 mod platform;
 use crate::{SandboxError, wire};
 pub(crate) use pinned::Program;
@@ -68,13 +70,13 @@ fn frame(buf: &[u8]) -> Result<Option<usize>, SandboxError> {
 
 struct Launch {
     cmd: Command,
-    _directory: Option<tempfile::TempDir>,
+    unconfirmed: Option<platform::Unconfirmed>,
 }
 impl From<Command> for Launch {
     fn from(cmd: Command) -> Self {
         Self {
             cmd,
-            _directory: None,
+            unconfirmed: None,
         }
     }
 }
@@ -103,7 +105,7 @@ fn exchange(
         child: cmd.spawn().map_err(|_| SandboxError::HelperUnavailable)?,
         reaped: false,
     };
-    drop(launch);
+    let mut unconfirmed = launch.unconfirmed;
     started(guard.child.id());
     let mut output = guard
         .child
@@ -137,7 +139,6 @@ fn exchange(
             } else {
                 match platform::over_memory(guard.child.id()) {
                     // Only on macOS, where the measured footprint is the helper's own.
-                    // Not yet run on a Mac.
                     Ok(true) => return Err(SandboxError::PreparationLimit),
                     Ok(false) => {}
                     Err(_) => {
@@ -155,7 +156,15 @@ fn exchange(
             }
         }
         let mut progress = false;
-        if sent < request.len() {
+        // `frame` has compared the line.
+        if response.len() >= wire::BUILD.len()
+            && let Some(helper) = unconfirmed.take()
+        {
+            helper
+                .confirm(guard.child.id())
+                .map_err(|_| SandboxError::HelperUnavailable)?;
+        }
+        if unconfirmed.is_none() && sent < request.len() {
             match input.write(&request[sent..]) {
                 Ok(n) => {
                     sent += n;
@@ -222,7 +231,7 @@ fn exchange(
             if !eof {
                 fds.push(PollFd::new(&output, PollFlags::IN));
             }
-            if sent < request.len() {
+            if unconfirmed.is_none() && sent < request.len() {
                 fds.push(PollFd::new(&input, PollFlags::OUT));
             }
             let remaining = end
@@ -259,5 +268,7 @@ pub(crate) fn test_exchange(script: &str, wall: Duration) -> Result<(), SandboxE
     Ok(())
 }
 
+#[cfg(all(test, target_os = "macos"))]
+mod darwin_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod lifetime_tests;
