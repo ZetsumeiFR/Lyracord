@@ -63,8 +63,14 @@ impl Gate {
     /// at most once.
     ///
     /// When `ours` panics, the original gets the arguments of the client, and the site does nothing
-    /// any more until the next start. Nothing waits here, except for the marker file at the first call.
-    /// `ours` must keep to that on the interface thread.
+    /// any more until the next start. `ours` must not wait on the interface thread.
+    ///
+    /// Only the first call of each site waits, for the lock of the marker file: once to write the site's name
+    /// and once to take it out, each time for 2 s at most. That is very unlikely. While the client runs, only
+    /// its own threads use the lock, at these first calls and once when the client counts as healthy, each time
+    /// for well under a millisecond. So another thread must be there at the same moment and lose the processor
+    /// just then. The name has to be on the disk before the call: after a crash it tells which site to turn
+    /// off. Going on without it would send the call past the plugins, such as a message that they should change.
     pub fn pass<Arguments: Copy, Return>(
         &self,
         arguments: Arguments,

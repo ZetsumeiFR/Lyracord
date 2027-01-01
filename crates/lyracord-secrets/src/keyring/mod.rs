@@ -14,13 +14,13 @@ mod paths;
 mod replies;
 mod requests;
 
-pub(crate) use guard::Guard;
+pub(crate) use guard::{Found, Guard};
 pub(crate) use replies::{Reply, reply, signal};
 pub(crate) use requests::request;
 
 use crate::message::{Kind, Message};
 
-/// The names of the service. gnome-keyring answers at both.
+/// The names of gnome-keyring. Every secret service has the first one, and only it has the second.
 const DESTINATIONS: [&str; 2] = ["org.freedesktop.secrets", "org.gnome.keyring"];
 
 /// Whether a message of the client, or a signal for it, belongs to the secret service. Its records

@@ -13,6 +13,8 @@ mod library;
 mod notify;
 mod prepare;
 mod regular;
+#[cfg_attr(not(target_os = "linux"), path = "no_sign_in.rs")]
+mod sign_in;
 mod slow;
 mod supervise;
 #[cfg(test)]
@@ -30,11 +32,13 @@ use std::time::{Duration, SystemTime};
 
 use lyracord_core::paths::{Paths, PathsError};
 use lyracord_core::recovery::{RecoveryFile, Versions, boot_id};
+use lyracord_core::session;
 use lyracord_phoenix::{Build, Platform, Store};
 use thiserror::Error;
 
 use crate::report;
 use library::Preload;
+use sign_in::{Missing, SignIn};
 use turn::Turn;
 
 /// What `launch` returns when it did not start the client. Other codes are the client's own.
@@ -78,13 +82,12 @@ enum Failure {
     #[error("Lyracord cannot start Discord on this system yet")]
     Unsupported,
     #[error(
-        "a regular Discord has its data in {}. On Linux both would share one stored sign-in when \
-         they use the same account: signing out of one could sign out the other. Lyracord does not \
-         start until it can keep a sign-in of its own. If that Discord is no longer in use, move the \
-         folder away",
-        .0.display()
+        "a regular Discord has its data in {}, or that cannot be ruled out, and both would share one stored \
+         sign-in when they use the same account: signing out of one could sign out the other. Lyracord cannot \
+         keep them apart here: {why}. If that Discord is no longer in use, move the folder away",
+        .folder.display()
     )]
-    RegularDiscord(PathBuf),
+    RegularDiscord { folder: PathBuf, why: Missing },
     #[error("the folder with the Discord builds cannot be read")]
     Store(#[from] lyracord_phoenix::Error),
     #[error("there is no complete Discord build in {}", .0.display())]
@@ -122,8 +125,22 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
         return Err(Failure::Unsupported);
     }
     let paths = Paths::from_env()?;
-    if let Some(folder) = regular::profile(|name| std::env::var_os(name)) {
-        return Err(Failure::RegularDiscord(folder));
+    let variable = |name: &str| {
+        let value = std::env::var_os(name);
+        // Without `HOME` the system knows the folder.
+        value.or_else(|| {
+            std::env::home_dir()
+                .filter(|_| name == "HOME")
+                .map(Into::into)
+        })
+    };
+    let regular = regular::profile(variable, &paths.client_data());
+    // See the table in `sign_in`.
+    let mut sign_in = SignIn::start(&paths);
+    if let Some(folder) = regular
+        && let Some(why) = sign_in.missing.take_if(|why| !why.is_safe_beside_regular())
+    {
+        return Err(Failure::RegularDiscord { folder, why });
     }
     let build = usable_build(&paths, SystemTime::now())?;
     let program = build.main_binary();
@@ -132,6 +149,7 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
     let mut preload = Preload::inherited();
 
     let data = paths.client_data();
+    let was_used = fs::read_dir(&data).is_ok_and(|mut entries| entries.next().is_some());
     DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -141,6 +159,8 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
     command
         .args(&arguments.arguments)
         .env("LIBDISCORD_DATA_DIR", data);
+    session::give_back(&mut command);
+    sign_in.give_to(&mut command);
 
     let lock = match turn::take(&paths)? {
         Turn::Mine(lock) => lock,
@@ -160,6 +180,7 @@ fn launch(arguments: &Arguments) -> Result<u8, Failure> {
             return Ok(client.wait().map_err(Failure::Start)?.code());
         }
     };
+    sign_in.explain_once(&paths, was_used);
     // Nothing of Lyracord's may be needed to start the client alone, so nothing is looked for before it is
     // known that it is wanted, and whatever goes wrong with it leaves the client alone.
     let versions = Versions::new(&build.version(), &build.package_sha256());

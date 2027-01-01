@@ -108,6 +108,45 @@ fn a_large_message_carries_its_file_once() {
     }
 }
 
+/// The desktop calls the client here, by a name that the client owns and by that of its connection.
+#[test]
+fn media_keys_and_the_tray_reach_the_client() {
+    let bus = Bus::start();
+    let proxy = start(&bus);
+    let mut client = Client::connect(proxy.address());
+    for (name, path, interface) in [
+        (
+            "org.mpris.MediaPlayer2.discord",
+            "/org/mpris/MediaPlayer2",
+            "org.mpris.MediaPlayer2.Player",
+        ),
+        (
+            "org.kde.StatusNotifierItem-1-1",
+            "/StatusNotifierItem",
+            "org.kde.StatusNotifierItem",
+        ),
+    ] {
+        client.bus("RequestName", &(name, 4u32)).unwrap();
+        let mut desktop = bus.client();
+        for destination in [name, &client.name.clone()] {
+            let call = message(destination, path, interface, "Activate", &(1i32, 2i32));
+            desktop.send(&call);
+            let arrived = loop {
+                let message = client.next();
+                if message.message_type() == zbus::message::Type::MethodCall {
+                    break message;
+                }
+            };
+            assert_eq!(arrived.header().sender().unwrap().as_str(), desktop.name);
+            let position: (i32, i32) = arrived.body().deserialize().unwrap();
+            assert_eq!(position, (1, 2));
+            answer(&mut client, &arrived, &"done");
+            let answered: String = desktop.reply(&call).unwrap().body().deserialize().unwrap();
+            assert_eq!(answered, "done");
+        }
+    }
+}
+
 #[test]
 fn a_notification_passes_through() {
     let bus = Bus::start();

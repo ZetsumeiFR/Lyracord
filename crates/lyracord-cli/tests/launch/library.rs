@@ -71,7 +71,6 @@ fn a_path_that_the_variable_cannot_hold_is_reached_through_a_link() {
             fs::rename(installed.home.path(part), moved.join(part)).unwrap();
         }
         let runtime = installed.home.path("runtime");
-        fs::create_dir(&runtime).unwrap();
         let launch = |runtime: &Path| {
             let mut command = installed.command(&[]);
             let mut moved_command = Command::new(moved.join("bin/lyracord"));

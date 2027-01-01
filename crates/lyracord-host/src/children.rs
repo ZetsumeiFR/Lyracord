@@ -5,7 +5,10 @@
 //! in the place of the functions with which the client and its media library start programs, and leaves itself
 //! out of the list that the new program gets. The client's own environment is never changed by that.
 //!
-//! Two kinds of programs keep the list as it is. Those of the client's own package, such as its crash handler,
+//! The client's session bus is another thing that they do not get: it ends with the client. They get the
+//! user's own back, see [`lyracord_core::session`].
+//!
+//! Two kinds of programs keep everything as it is. Those of the client's own package, such as its crash handler,
 //! see what the client sees, because Lyracord does not hide from the client's reports. And whatever is told
 //! the path of the client is about to start it again.
 //!
@@ -17,6 +20,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
 use std::sync::OnceLock;
+
+use lyracord_core::session;
 
 type Spawn = unsafe extern "C" fn(
     *mut libc::pid_t,
@@ -37,12 +42,20 @@ struct System {
     execvp: Option<Exec>,
 }
 
-/// What is left out, and for whom. Only set in the client.
-struct Rule {
+/// More variables than are ever changed. After a fork there is no memory to ask for.
+const MOST_CHANGES: usize = 8;
+
+/// A variable that other programs get with another value.
+struct Change {
     /// The variable with its value, as the client got it.
     entry: CString,
-    /// The same without this library; nothing when it was the only one.
+    /// The same with the value for the others, and nothing when they do not get the variable.
     others: Option<CString>,
+}
+
+/// What is changed, and for whom. Only set in the client.
+struct Rule {
+    changes: Vec<Change>,
     /// The folder of the client's package.
     package: Vec<u8>,
 }
@@ -71,11 +84,37 @@ pub(crate) fn find_system_functions() {
     });
 }
 
-/// From now on programs outside `package` do not get `library`.
+/// From now on programs outside `package` get neither `library` nor the client's session bus.
 pub(crate) fn leave_out(library: &Path, package: &Path) {
-    let Some(value) = std::env::var_os(VARIABLE) else {
-        return;
-    };
+    let mut changes: Vec<_> = without(library).into_iter().collect();
+    for (name, users) in session::users_own(|name| std::env::var_os(name)) {
+        let others = match users {
+            Some(users) => entry(name, users.as_bytes()).map(Some),
+            None => Some(None),
+        };
+        let known = std::env::var_os(name).and_then(|value| entry(name, value.as_bytes()));
+        changes.extend(
+            known
+                .zip(others)
+                .map(|(entry, others)| Change { entry, others }),
+        );
+    }
+    changes.truncate(MOST_CHANGES);
+    if !changes.is_empty() {
+        let _ = RULE.set(Rule {
+            changes,
+            package: package.as_os_str().as_bytes().to_vec(),
+        });
+    }
+}
+
+fn entry(name: &str, value: &[u8]) -> Option<CString> {
+    CString::new([name.as_bytes(), b"=", value].concat()).ok()
+}
+
+/// The list of libraries without this one.
+fn without(library: &Path) -> Option<Change> {
+    let value = std::env::var_os(VARIABLE)?;
     let is_own = |entry: &[u8]| {
         fs::canonicalize(OsStr::from_bytes(entry)).is_ok_and(|entry| entry == library)
     };
@@ -84,19 +123,18 @@ pub(crate) fn leave_out(library: &Path, package: &Path) {
     let others: Vec<_> = entries
         .filter(|entry| !entry.is_empty() && !is_own(entry))
         .collect();
-    let text = |value: &[u8]| CString::new([VARIABLE.as_bytes(), b"=", value].concat()).ok();
-    let others = (!others.is_empty()).then(|| others.join(&b':'));
-    if let Some(entry) = text(value.as_bytes()) {
-        let _ = RULE.set(Rule {
-            entry,
-            others: others.and_then(|others| text(&others)),
-            package: package.as_os_str().as_bytes().to_vec(),
-        });
-    }
+    Some(Change {
+        entry: entry(VARIABLE, value.as_bytes())?,
+        others: if others.is_empty() {
+            None
+        } else {
+            Some(entry(VARIABLE, &others.join(&b':'))?)
+        },
+    })
 }
 
 impl Rule {
-    /// Whether the program keeps the list.
+    /// Whether the program keeps everything.
     ///
     /// # Safety
     /// `file` is a text and `arguments` a list of texts, each ended by a zero.
@@ -120,11 +158,16 @@ impl Rule {
         !file.is_null() && names_package(file)
     }
 
+    /// What becomes of a variable, if it is one that is changed.
+    ///
     /// # Safety
     /// `entry` is a text.
-    unsafe fn is_entry(&self, entry: *const c_char) -> bool {
+    unsafe fn change(&self, entry: *const c_char) -> Option<&Change> {
         // SAFETY: passed on.
-        unsafe { CStr::from_ptr(entry) == self.entry.as_c_str() }
+        let entry = unsafe { CStr::from_ptr(entry) };
+        self.changes
+            .iter()
+            .find(|change| change.entry.as_c_str() == entry)
     }
 }
 
@@ -163,10 +206,12 @@ pub unsafe fn spawn(
         let mut list = Vec::new();
         let mut next = environment;
         while !(*next).is_null() {
-            if !rule.is_entry(*next) {
-                list.push(*next);
-            } else if let Some(others) = &rule.others {
-                list.push(others.as_ptr().cast_mut());
+            match rule.change(*next) {
+                None => list.push(*next),
+                Some(change) => {
+                    let others = change.others.as_ref();
+                    list.extend(others.map(|others| others.as_ptr().cast_mut()));
+                }
             }
             next = next.add(1);
         }
@@ -199,34 +244,40 @@ pub unsafe fn execvp(file: *const c_char, arguments: *const *const c_char) -> c_
         let Some(rule) = rule.filter(|rule| !rule.spares(file, arguments)) else {
             return system(file, arguments);
         };
-        let (mut place, mut length) = (None, 0);
+        let mut length = 0;
         while !(*list.add(length)).is_null() {
-            if place.is_none() && rule.is_entry(*list.add(length)) {
-                place = Some(length);
-            }
             length += 1;
         }
-        let Some(place) = place else {
-            return system(file, arguments);
+        // Each place that is written to, with what was there.
+        let mut before = [(0, ptr::null_mut()); 2 * MOST_CHANGES];
+        let mut count = 0;
+        let mut set = |place: usize, entry: *mut c_char| {
+            before[count] = (place, *list.add(place));
+            count += 1;
+            *list.add(place) = entry;
         };
-        let entry = *list.add(place);
-        let (here, behind) = (list.add(place), list.add(place + 1));
-        match &rule.others {
-            Some(others) => {
-                *here = others.as_ptr().cast_mut();
-                let failed = system(file, arguments);
-                *here = entry;
-                failed
-            }
-            None => {
-                // With the zero at the end.
-                let count = length - place;
-                ptr::copy(behind, here, count);
-                let failed = system(file, arguments);
-                ptr::copy(here, behind, count);
-                *here = entry;
-                failed
+        let mut place = 0;
+        let mut changes = 0;
+        while place < length && changes < MOST_CHANGES {
+            let Some(change) = rule.change(*list.add(place)) else {
+                place += 1;
+                continue;
+            };
+            changes += 1;
+            if let Some(others) = &change.others {
+                set(place, others.as_ptr().cast_mut());
+                place += 1;
+            } else {
+                // The last one takes its place, and is looked at next.
+                length -= 1;
+                set(place, *list.add(length));
+                set(length, ptr::null_mut());
             }
         }
+        let failed = system(file, arguments);
+        for (place, entry) in before[..count].iter().rev() {
+            *list.add(*place) = *entry;
+        }
+        failed
     }
 }

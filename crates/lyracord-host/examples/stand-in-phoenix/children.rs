@@ -6,9 +6,41 @@ use std::process::{Command, Stdio};
 
 use crate::say;
 
-/// Starts another program in one of the ways that a client can, and says what that one sees.
+/// Starts another program in one of the ways that a client can, and says how it was loaded.
 pub fn children(way: &str) {
-    let script = "echo child preload=[$LD_PRELOAD] threads=$(ls /proc/$$/task | wc -l)";
+    start(
+        way,
+        "echo child preload=[$LD_PRELOAD] threads=$(ls /proc/$$/task | wc -l)",
+    );
+}
+
+/// As above, and says which desktop session that program belongs to.
+pub fn sessions(way: &str) {
+    let script =
+        "echo bus=[${DBUS_SESSION_BUS_ADDRESS-unset}] path=[$PATH] own=[${LYRACORD_BUS-unset}]";
+    start(way, script);
+}
+
+/// Opens something with a program that it looks for by name, as a client opens a link.
+pub fn open(opener: &str) {
+    let (name, arguments) = opener.split_once(' ').unwrap_or((opener, ""));
+    match Command::new(name)
+        .args(arguments.split_whitespace())
+        .output()
+    {
+        Ok(output) => {
+            let printed = String::from_utf8(output.stdout).unwrap();
+            say(&format!(
+                "opened {:?} {}",
+                output.status.code(),
+                printed.trim_end()
+            ));
+        }
+        Err(error) => say(&format!("not opened: {:?}", error.kind())),
+    }
+}
+
+fn start(way: &str, script: &str) {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", script]);
     if way.ends_with("-changed") {

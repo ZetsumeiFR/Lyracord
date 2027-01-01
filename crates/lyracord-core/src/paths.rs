@@ -45,6 +45,11 @@ impl Paths {
         self.data.join("discord")
     }
 
+    /// Exists when the client has had a sign-in of its own, and the user knows.
+    pub fn own_sign_in(&self) -> PathBuf {
+        self.data.join("own-sign-in")
+    }
+
     /// The answers of earlier searches for sites.
     pub fn site_cache(&self) -> PathBuf {
         self.data.join("cache/sites")

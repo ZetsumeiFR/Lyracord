@@ -4,4 +4,5 @@ pub mod engine;
 pub mod files;
 pub mod paths;
 pub mod recovery;
+pub mod session;
 pub mod settings;

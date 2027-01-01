@@ -20,7 +20,12 @@ use std::{
 
 use rustix::process::Uid;
 
-use crate::{address, ends::Ends, relay};
+use crate::{
+    address,
+    ends::Ends,
+    keyring::{Found, Guard},
+    relay,
+};
 
 /// Far more than a client uses. Each needs up to nine of the 1024 files that a process may open.
 const MOST_CONNECTIONS: usize = 100;
@@ -48,6 +53,30 @@ pub enum StartError {
     Folder(PathBuf),
     #[error("the socket for the client cannot be made")]
     Socket(#[from] io::Error),
+}
+
+/// What keeps the passwords of a desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keyring {
+    /// gnome-keyring, with which the proxy is proven.
+    Gnome,
+    /// Another one, which a client behind the proxy cannot reach.
+    Other,
+    /// None, and the bus cannot start one.
+    Missing,
+}
+
+/// Finds out which keyring answers at a bus address in the form of `DBUS_SESSION_BUS_ADDRESS`. The bus
+/// starts it if it can, as it would for the client.
+pub fn keyring(bus: &str) -> Result<Keyring, StartError> {
+    let buses = address::parse(bus);
+    address::connect(&buses).map_err(StartError::Bus)?;
+    let found = Guard::new(&buses, &Ends::new()).keyring();
+    match found.map_err(|_| StartError::Bus(io::ErrorKind::TimedOut.into()))? {
+        Found::Gnome(_) => Ok(Keyring::Gnome),
+        Found::Other => Ok(Keyring::Other),
+        Found::Missing(_) => Ok(Keyring::Missing),
+    }
 }
 
 #[derive(Default)]
